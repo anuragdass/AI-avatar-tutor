@@ -10,20 +10,40 @@ cp .env.example .env          # add your OpenAI key
 docker compose up --build     # API docs: http://localhost:8000/docs
 ```
 
-Set `API_PORT` if port 8000 is taken. The interactive API docs are available only with `DEBUG=true`.
+This starts the API, two Celery workers, the scheduler, Redis and Chroma. Set `API_PORT` if port 8000
+is taken. The interactive API docs are available only with `DEBUG=true`.
 
 ## Local and production
 
 | | `DEBUG=true` (local) | `DEBUG=false` (production, the default) |
 |---|---|---|
 | New accounts | Can sign in at once | Must confirm their email address |
-| Emails | Written to the container log | Sent by SMTP, which is required |
+| Emails | Written to the `quick-worker` log | Sent by SMTP, which is required |
 | Session cookie | Works over HTTP | HTTPS only |
 | API docs | `/docs` | Off |
 
 In production, put a reverse proxy with HTTPS in front of the container and fill in the production
 section of `.env`. The web app and the API must share a parent domain, for example
 `app.example.com` and `api.example.com`, or browsers will not send the session cookie.
+
+## Background jobs
+
+Slow work runs in Celery (`app/jobs`), never in the API:
+
+| Container | Jobs |
+|---|---|
+| `document-worker` | Makes uploads searchable. `DOCUMENT_WORKERS` sets how many run at once |
+| `quick-worker` | Emails, and the scheduled jobs |
+| `scheduler` | Starts the scheduled jobs: requeue lost files, refresh the model list, delete expired sign-ins |
+
+## Guardrails
+
+- A small model routes each message first. Off-topic requests get a fixed reply.
+- Card numbers, US social security numbers and secret keys are removed from file text and messages, and
+  emails and phone numbers from messages, before a chat model or the search sees them.
+- Text from files is marked as content and never placed in the system prompt.
+- OpenAI's moderation model checks each message and reply. If it is down, lessons continue.
+- Each user has limits on messages, uploads and sessions. See `app/core/config.py`.
 
 ## Develop
 
@@ -72,8 +92,9 @@ Then, for a conversation:
 3. When the user speaks or types, `POST /api/v1/chat/stream` with the chosen `model` and the
    conversation so far. The model can change at any message. Send an empty `messages` list to have
    the tutor open the session. This is the same in both modes.
-4. The reply is a stream of server-sent events: `sources`, `token`, then `done` or `error`. Speak
-   the text through the session. This is a POST, so read it with `fetch`, not `EventSource`.
+4. The reply is a stream of server-sent events: `sources`, `token`, then `done` or `error`. On
+   `error`, stop speaking. Speak the text through the session. With OpenAI, send `response.create`
+   with the text as the only `input` message, so that it reads the text and nothing else. This is a POST, so read it with `fetch`, not `EventSource`.
 5. When the user interrupts, abort the request, which stops the model, and stop the speech. In the
    next request, send the tutor's cut-off message with `"interrupted": true` and only the words
    that were spoken.

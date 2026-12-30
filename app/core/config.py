@@ -33,6 +33,11 @@ class Settings(BaseSettings):
     frontend_url: str = "http://localhost:5173"
     allowed_hosts: list[str] = ["localhost", "127.0.0.1"]
 
+    # docker-compose.yml sets these.
+    redis_url: str = "redis://localhost:6379/0"
+    chroma_host: str = "localhost"
+    chroma_port: int = 8000
+
     smtp_host: str | None = None
     smtp_port: int = 587
     smtp_username: str | None = None
@@ -93,7 +98,6 @@ class Settings(BaseSettings):
     tutor_sessions_per_hour: int = Field(default=30, gt=0)
 
     max_upload_mb: int = Field(default=500, gt=0)
-    ingestion_workers: int = Field(default=2, gt=0)
     chunk_size: int = Field(default=1000, gt=0)
     chunk_overlap: int = Field(default=150, ge=0)
     retrieval_top_k: int = Field(default=6, gt=0)
@@ -151,10 +155,6 @@ class Settings(BaseSettings):
         return self.data_dir / "uploads"
 
     @property
-    def vectors_dir(self) -> Path:
-        return self.data_dir / "vectors"
-
-    @property
     def database_path(self) -> Path:
         return self.data_dir / "tutor.db"
 
@@ -165,4 +165,4 @@ class Settings(BaseSettings):
 
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()  # values come from the environment
+    return Settings()  # pyright: ignore[reportCallIssue] - values come from the environment

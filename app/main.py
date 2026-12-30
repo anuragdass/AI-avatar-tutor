@@ -1,44 +1,34 @@
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager, nullcontext
 
-import httpx
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.api import health
 from app.api.v1.router import create_v1_router
-from app.auth.mailer import Mailer, create_mailer
 from app.auth.middleware import AuthMiddleware
 from app.core.config import Settings, get_settings
 from app.core.errors import register_error_handlers
 from app.core.logging import configure_logging
-from app.dependencies import run_services
-from app.rag.clients import AIClients, create_ai_clients
+from app.dependencies import External, open_external, run_services
 
 _DEFAULT_MAX_BODY_BYTES = 20 * 1024 * 1024
 
 
 def create_app(
     settings: Settings | None = None,
-    ai: AIClients | None = None,
-    http: httpx.AsyncClient | None = None,
-    mailer: Mailer | None = None,
+    external: External | None = None,
 ) -> FastAPI:
     """Build the app. Tests pass their own settings and fake external services."""
     settings = settings or get_settings()
     configure_logging(settings.log_level)
 
     @asynccontextmanager
-    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         async with (
-            http or httpx.AsyncClient(timeout=15) as client,
-            run_services(
-                settings,
-                ai or create_ai_clients(settings),
-                client,
-                mailer or create_mailer(settings),
-            ) as services,
+            nullcontext(external) if external else open_external(settings) as connected,
+            run_services(settings, connected) as services,
         ):
             app.state.services = services
             yield

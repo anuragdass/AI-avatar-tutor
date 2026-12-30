@@ -31,7 +31,6 @@ class SmtpMailer:
         self._settings = settings
 
     async def send(self, email: Email) -> None:
-        """Runs after the response is sent, so failures are logged, not raised."""
         settings = self._settings
         message = EmailMessage()
         message["From"] = settings.smtp_from
@@ -39,19 +38,16 @@ class SmtpMailer:
         message["Subject"] = email.subject
         message.set_content(email.body)
         password = settings.smtp_password
-        try:
-            await aiosmtplib.send(
-                message,
-                hostname=settings.smtp_host,
-                port=settings.smtp_port,
-                username=settings.smtp_username,
-                password=password.get_secret_value() if password else None,
-                use_tls=settings.smtp_security == "tls",
-                start_tls=settings.smtp_security == "starttls",
-                timeout=20,
-            )
-        except (aiosmtplib.SMTPException, OSError):
-            logger.exception("Could not send the email '%s'", email.subject)
+        await aiosmtplib.send(
+            message,
+            hostname=settings.smtp_host,
+            port=settings.smtp_port,
+            username=settings.smtp_username,
+            password=password.get_secret_value() if password else None,
+            use_tls=settings.smtp_security == "tls",
+            start_tls=settings.smtp_security == "starttls",
+            timeout=20,
+        )
 
 
 def create_mailer(settings: Settings) -> Mailer:

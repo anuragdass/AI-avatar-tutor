@@ -14,8 +14,10 @@ from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResu
 from langchain_core.runnables import Runnable, RunnableLambda
 from pydantic import Field, SecretStr
 
+from app.auth.emails import AccountEmail
 from app.auth.mailer import Email
 from app.core.config import LLMProviderName
+from app.dependencies import WorkerServices
 from app.guardrails.moderation import Concern
 from app.llm.base import ListedModel, LLMProvider
 from app.rag.clients import AIClients
@@ -121,6 +123,31 @@ class FakeAI:
             return next((found for word, found in self.concerns.items() if word in text), None)
 
         return AIClients(self.llms, WordEmbeddings(), transcribe, moderate)
+
+
+class FakeCache:
+    def __init__(self) -> None:
+        self.saved: dict[str, str] = {}
+
+    async def get(self, name: str) -> str | None:
+        return self.saved.get(name)
+
+    async def set(self, name: str, value: str) -> None:
+        self.saved[name] = value
+
+
+class FakeJobs:
+    """Runs each job at once instead of queueing it."""
+
+    worker: WorkerServices
+    is_down = False
+
+    async def process_document(self, document_id: str) -> None:
+        if not self.is_down:
+            await self.worker.ingestion.process(document_id)
+
+    async def send_account_email(self, kind: AccountEmail, address: str) -> None:
+        await self.worker.account_mailer.send(kind, address)
 
 
 class FakeMailer:

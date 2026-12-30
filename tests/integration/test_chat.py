@@ -161,7 +161,6 @@ async def test_disconnecting_stops_the_model(app: FastAPI, ai: FakeAI) -> None:
         await sign_up(client)
         files = {"file": ("rocks.txt", b"Volcanoes erupt")}
         await client.post("/api/v1/documents", files=files)
-        await app.state.services.ingestion.wait_until_idle()
 
         ai.model.reply = "word " * 1000
         ai.model.token_delay = 0.05

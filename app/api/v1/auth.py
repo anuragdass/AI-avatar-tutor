@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response, status
+from fastapi import APIRouter, Depends, Request, Response, status
 
 from app.auth.service import SESSION_LIFETIME
 from app.dependencies import CurrentUser, ServicesDep
@@ -28,13 +28,9 @@ _limited = [Depends(limit_by_ip)]
 
 
 @router.post("/register", status_code=status.HTTP_202_ACCEPTED, dependencies=_limited)
-async def register(
-    request: RegisterRequest, background: BackgroundTasks, services: ServicesDep
-) -> MessageResponse:
+async def register(request: RegisterRequest, services: ServicesDep) -> MessageResponse:
     """Create an account. The reply is the same when the address is already registered."""
-    email = await services.auth.register(request.email, request.password)
-    if email:
-        background.add_task(services.mailer.send, email)
+    await services.auth.register(request.email, request.password)
     if services.settings.require_email_verification:
         return MessageResponse(message="Check your email to finish creating your account.")
     return MessageResponse(message="You can now sign in.")
@@ -46,11 +42,8 @@ async def verify_email(request: TokenRequest, services: ServicesDep) -> None:
 
 
 @router.post("/resend-verification", status_code=status.HTTP_202_ACCEPTED, dependencies=_limited)
-async def resend_verification(
-    request: EmailRequest, background: BackgroundTasks, services: ServicesDep
-) -> MessageResponse:
-    services.auth.check_email_limit(request.email)
-    background.add_task(services.auth.resend_verification, request.email)
+async def resend_verification(request: EmailRequest, services: ServicesDep) -> MessageResponse:
+    await services.auth.resend_verification(request.email)
     return MessageResponse(message="If that account needs confirming, we sent a new link.")
 
 
@@ -83,21 +76,15 @@ async def log_out(request: Request, response: Response, services: ServicesDep) -
 
 
 @router.post("/forgot-password", status_code=status.HTTP_202_ACCEPTED, dependencies=_limited)
-async def forgot_password(
-    request: EmailRequest, background: BackgroundTasks, services: ServicesDep
-) -> MessageResponse:
-    services.auth.check_email_limit(request.email)
-    background.add_task(services.auth.send_password_reset, request.email)
+async def forgot_password(request: EmailRequest, services: ServicesDep) -> MessageResponse:
+    await services.auth.send_password_reset(request.email)
     return MessageResponse(message="If that account exists, we sent a reset link.")
 
 
 @router.post("/reset-password", status_code=status.HTTP_204_NO_CONTENT, dependencies=_limited)
-async def reset_password(
-    request: ResetPasswordRequest, background: BackgroundTasks, services: ServicesDep
-) -> None:
+async def reset_password(request: ResetPasswordRequest, services: ServicesDep) -> None:
     """Set a new password and sign out every device."""
-    notice = await services.auth.reset_password(request.token, request.password)
-    background.add_task(services.mailer.send, notice)
+    await services.auth.reset_password(request.token, request.password)
 
 
 @router.get("/me")

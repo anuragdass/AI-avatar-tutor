@@ -92,6 +92,11 @@ class ProviderNotConfiguredError(AppError):
     code = "provider_not_configured"
 
 
+class QueueUnavailableError(AppError):
+    status_code = 503
+    code = "queue_unavailable"
+
+
 class ProviderError(AppError):
     status_code = 502
     code = "provider_error"

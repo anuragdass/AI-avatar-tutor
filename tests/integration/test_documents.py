@@ -1,15 +1,18 @@
+import asyncio
+from datetime import timedelta
 from pathlib import Path
+from typing import Any
+from unittest.mock import patch
 
 import httpx
 import pytest
 from fastapi import FastAPI
 
-from app.auth.repository import AccountRepository
 from app.core.config import Settings
-from app.db.models import DocumentKind, DocumentRecord
-from app.main import create_app
+from app.db.models import DocumentRecord, utc_now
+from app.dependencies import WorkerServices
 from tests.conftest import Upload
-from tests.fakes import FakeAI
+from tests.fakes import FakeAI, FakeJobs
 from tests.files import make_media, make_pdf
 
 URL = "/api/v1/documents"
@@ -66,31 +69,55 @@ async def test_delete_removes_everything(
     assert not await chunks.search("Volcanoes", [document["id"]], limit=1, min_score=0)
 
 
-async def test_unfinished_file_resumes_after_restart(
-    settings: Settings, ai: FakeAI, database: None
-) -> None:
-    settings.uploads_dir.mkdir(parents=True)
-    (settings.uploads_dir / "stored.txt").write_text("Volcanoes erupt")
-    app = create_app(settings, ai.clients())
-    async with app.router.lifespan_context(app):
-        user = await AccountRepository(app.state.services.repository._sessions).add_user(
-            "a@b.co", "x"
-        )
-        assert user
-        await app.state.services.repository.add(
-            DocumentRecord(
-                id="1",
-                user_id=user.id,
-                filename="a.txt",
-                stored_name="stored.txt",
-                kind=DocumentKind.TEXT,
-                size_bytes=1,
-                status="processing",
-            )
-        )
-    async with app.router.lifespan_context(app):
-        await app.state.services.ingestion.wait_until_idle()
-        assert (await app.state.services.repository.get_for_processing("1")).status == "ready"
+class TestRecovery:
+    @pytest.fixture
+    async def document(self, client: httpx.AsyncClient, jobs: FakeJobs) -> dict[str, Any]:
+        """Uploaded while the queue was down."""
+        jobs.is_down = True
+        files = {"file": ("a.txt", b"Volcanoes erupt")}
+        document: dict[str, Any] = (await client.post(URL, files=files)).json()
+        jobs.is_down = False
+        return document
+
+    async def status_after_recovery(
+        self, app: FastAPI, worker: WorkerServices, document_id: str, **values: Any
+    ) -> str:
+        repository = app.state.services.repository
+        await repository.update(document_id, **values)
+        await worker.ingestion.recover()
+        async with repository._sessions() as session:
+            return str((await session.get_one(DocumentRecord, document_id)).status)
+
+    @pytest.mark.parametrize(
+        ("status", "minutes_ago", "attempts", "expected"),
+        [
+            ("pending", 11, 0, "ready"),  # its job was never queued
+            ("pending", 1, 0, "pending"),  # still in the queue
+            ("processing", 3, 1, "ready"),  # its worker was killed
+            ("processing", 1, 1, "processing"),  # its worker is still busy
+            ("processing", 3, 3, "failed"),  # it kills every worker
+        ],
+    )
+    async def test_lost_jobs(
+        self,
+        app: FastAPI,
+        worker: WorkerServices,
+        document: dict[str, Any],
+        status: str,
+        minutes_ago: int,
+        attempts: int,
+        expected: str,
+    ) -> None:
+        updated_at = utc_now() - timedelta(minutes=minutes_ago)
+        values = {"status": status, "attempts": attempts, "updated_at": updated_at}
+        assert await self.status_after_recovery(app, worker, document["id"], **values) == expected
+
+    async def test_two_jobs_for_one_file_do_the_work_once(
+        self, worker: WorkerServices, document: dict[str, Any], ai: FakeAI
+    ) -> None:
+        with patch.object(worker.ingestion, "_make_searchable") as work:
+            await asyncio.gather(*(worker.ingestion.process(document["id"]) for _ in range(5)))
+        assert work.call_count == 1
 
 
 async def test_audio_is_transcribed(upload: Upload, ai: FakeAI, tmp_path: Path) -> None:

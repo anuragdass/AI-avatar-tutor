@@ -36,10 +36,13 @@ class AccountRepository:
 
     async def add_session(self, token_hash: str, user_id: str, expires_at: datetime) -> None:
         async with self._sessions.begin() as session:
+            session.add(UserSession(token_hash=token_hash, user_id=user_id, expires_at=expires_at))
+
+    async def delete_expired(self) -> None:
+        async with self._sessions.begin() as session:
             now = utc_now()
             await session.execute(delete(UserSession).where(UserSession.expires_at <= now))
             await session.execute(delete(EmailToken).where(EmailToken.expires_at <= now))
-            session.add(UserSession(token_hash=token_hash, user_id=user_id, expires_at=expires_at))
 
     async def get_session_user(self, token_hash: str) -> User | None:
         async with self._sessions() as session:

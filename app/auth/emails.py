@@ -1,6 +1,15 @@
 """The text of every account email."""
 
+from enum import StrEnum
+
 from app.auth.mailer import Email
+
+
+class AccountEmail(StrEnum):
+    VERIFY = "verify"
+    ALREADY_REGISTERED = "already_registered"
+    RESET_PASSWORD = "reset_password"  # noqa: S105 - a label, not a secret
+    PASSWORD_CHANGED = "password_changed"  # noqa: S105
 
 
 def verify_email(to: str, link: str) -> Email:

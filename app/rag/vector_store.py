@@ -1,8 +1,6 @@
-from pathlib import Path
 from typing import NamedTuple
 
-import chromadb
-from chromadb.config import Settings as ChromaSettings
+from chromadb.api import ClientAPI
 from langchain_chroma import Chroma
 from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
@@ -18,10 +16,7 @@ class Match(NamedTuple):
 class ChunkStore:
     """Stores and searches document chunks by cosine similarity."""
 
-    def __init__(self, directory: Path, embeddings: Embeddings, embedding_model: str) -> None:
-        client = chromadb.PersistentClient(
-            path=str(directory), settings=ChromaSettings(anonymized_telemetry=False)
-        )
+    def __init__(self, client: ClientAPI, embeddings: Embeddings, embedding_model: str) -> None:
         self._store = Chroma(
             client=client,
             # Vectors from different embedding models cannot be compared.

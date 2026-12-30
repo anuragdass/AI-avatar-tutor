@@ -1,8 +1,10 @@
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
+import chromadb
 import httpx
 import pytest
 from fastapi import FastAPI
@@ -10,8 +12,10 @@ from sqlalchemy import create_engine
 
 from app.core.config import Settings
 from app.db.models import Base
+from app.dependencies import External, WorkerServices, run_worker_services
+from app.llm.catalog import ModelListError
 from app.main import create_app
-from tests.fakes import FakeAI, FakeMailer
+from tests.fakes import FakeAI, FakeCache, FakeJobs, FakeMailer
 
 ProviderHandler = Callable[[httpx.Request], httpx.Response]
 # Tests must not depend on, or use the keys in, the developer's own .env.
@@ -54,15 +58,38 @@ def database(settings: Settings) -> None:
 
 
 @pytest.fixture
-def app(
-    settings: Settings,
-    ai: FakeAI,
-    provider_handler: ProviderHandler,
-    database: None,
-    mailer: FakeMailer,
-) -> FastAPI:
-    http = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: provider_handler(r)))
-    return create_app(settings, ai.clients(), http, mailer)
+def app(settings: Settings, external: External, worker: WorkerServices) -> FastAPI:
+    return create_app(settings, external)
+
+
+@pytest.fixture
+def jobs() -> FakeJobs:
+    return FakeJobs()
+
+
+@pytest.fixture
+def external(
+    settings: Settings, ai: FakeAI, provider_handler: ProviderHandler, jobs: FakeJobs
+) -> External:
+    return External(
+        ai=ai.clients(),
+        http=httpx.AsyncClient(transport=httpx.MockTransport(lambda r: provider_handler(r))),
+        vectors=chromadb.PersistentClient(settings.data_dir / "vectors"),
+        cache=FakeCache(),
+        jobs=jobs,
+    )
+
+
+@pytest.fixture
+async def worker(
+    settings: Settings, external: External, mailer: FakeMailer, jobs: FakeJobs, database: None
+) -> AsyncIterator[WorkerServices]:
+    """The background worker's services, with the model lists already loaded."""
+    async with run_worker_services(settings, external, mailer) as services:
+        jobs.worker = services
+        with suppress(ModelListError):
+            await services.catalog.refresh()
+        yield services
 
 
 @pytest.fixture
@@ -95,12 +122,11 @@ async def anonymous(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
 
 
 @pytest.fixture
-def upload(app: FastAPI, client: httpx.AsyncClient) -> Upload:
+def upload(client: httpx.AsyncClient) -> Upload:
     async def _upload(filename: str, content: bytes) -> dict[str, Any]:
-        """Upload a file, wait for processing, and return the document."""
+        """Upload a file, which is processed at once, and return the document."""
         response = await client.post("/api/v1/documents", files={"file": (filename, content)})
         assert response.status_code == 202, response.text
-        await app.state.services.ingestion.wait_until_idle()
         document = await client.get(f"/api/v1/documents/{response.json()['id']}")
         result: dict[str, Any] = document.json()
         return result

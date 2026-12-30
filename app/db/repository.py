@@ -1,10 +1,11 @@
 from collections.abc import Sequence
+from datetime import datetime
 from typing import Any
 
-from sqlalchemy import delete, select, text, update
+from sqlalchemy import ColumnElement, and_, delete, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.db.models import DocumentRecord, DocumentStatus
+from app.db.models import DocumentRecord, DocumentStatus, utc_now
 
 
 class DocumentRepository:
@@ -40,21 +41,46 @@ class DocumentRepository:
         async with self._sessions() as session:
             return (await session.scalars(query.order_by(DocumentRecord.created_at))).all()
 
-    async def get_for_processing(self, document_id: str) -> DocumentRecord | None:
-        """Any owner's document. Only for background processing."""
-        async with self._sessions() as session:
-            return await session.get(DocumentRecord, document_id)
+    # Any owner's documents, only for background jobs:
 
-    async def list_unfinished(self) -> Sequence[DocumentRecord]:
-        """Every owner's documents. Only for background processing."""
-        unfinished = (DocumentStatus.PENDING, DocumentStatus.PROCESSING)
+    async def claim(self, document_id: str, *, abandoned_before: datetime) -> DocumentRecord | None:
+        """Take a document that is waiting or abandoned. Only one job can succeed."""
+        async with self._sessions.begin() as session:
+            record: DocumentRecord | None = await session.scalar(
+                update(DocumentRecord)
+                .where(
+                    DocumentRecord.id == document_id,
+                    or_(
+                        DocumentRecord.status == DocumentStatus.PENDING,
+                        _abandoned(abandoned_before),
+                    ),
+                )
+                .values(status=DocumentStatus.PROCESSING, attempts=DocumentRecord.attempts + 1)
+                .returning(DocumentRecord)
+            )
+            return record
+
+    async def list_stuck(
+        self, *, waiting_since: datetime, abandoned_before: datetime
+    ) -> Sequence[str]:
         async with self._sessions() as session:
             query = (
-                select(DocumentRecord)
-                .where(DocumentRecord.status.in_(unfinished))
+                select(DocumentRecord.id)
+                .where(
+                    or_(
+                        and_(
+                            DocumentRecord.status == DocumentStatus.PENDING,
+                            DocumentRecord.updated_at < waiting_since,
+                        ),
+                        _abandoned(abandoned_before),
+                    )
+                )
                 .order_by(DocumentRecord.created_at)
             )
             return (await session.scalars(query)).all()
+
+    async def touch(self, document_id: str) -> None:
+        await self.update(document_id, updated_at=utc_now())
 
     async def update(self, document_id: str, **values: Any) -> bool:
         """Return False when the document no longer exists."""
@@ -70,3 +96,10 @@ class DocumentRepository:
     async def delete(self, document_id: str) -> None:
         async with self._sessions.begin() as session:
             await session.execute(delete(DocumentRecord).where(DocumentRecord.id == document_id))
+
+
+def _abandoned(before: datetime) -> ColumnElement[bool]:
+    """Running jobs keep `updated_at` fresh, so an old value means the job died."""
+    return and_(
+        DocumentRecord.status == DocumentStatus.PROCESSING, DocumentRecord.updated_at < before
+    )

@@ -1,42 +1,71 @@
-"""The chat models users can choose from, kept up to date in the background."""
+"""The chat models users can choose from."""
 
 import asyncio
+import json
 import logging
-from collections.abc import Sequence
-from typing import Any
+from collections.abc import Awaitable, Sequence
+from typing import Any, Protocol
 
 from langchain_core.language_models import BaseChatModel
+from redis.exceptions import RedisError
 
 from app.guardrails.text import user_tag
 from app.llm.base import ListedModel, LLMProvider
 
 logger = logging.getLogger(__name__)
 
-_REFRESH_SECONDS = 60 * 60
-_RETRY_SECONDS = 60
+
+class Cache(Protocol):
+    """The part of a Redis client used here."""
+
+    def get(self, name: str) -> Awaitable[Any]: ...
+
+    def set(self, name: str, value: str) -> Awaitable[Any]: ...
+
+
+class ModelListError(Exception):
+    """A provider did not list its models."""
 
 
 class ModelCatalog:
-    """Never makes a request wait for a provider, except before the first load has finished."""
+    """A scheduled job refreshes the lists, so requests never wait for a provider."""
 
-    def __init__(self, providers: Sequence[LLMProvider], default_model: str) -> None:
+    def __init__(self, providers: Sequence[LLMProvider], default_model: str, cache: Cache) -> None:
         self.providers = providers
         self.default_model = default_model
-        self._models: dict[str, list[ListedModel]] = {}
-        self._loaded = asyncio.Event()
-        self._task: asyncio.Task[None] | None = None
-
-    def start(self) -> None:
-        self._task = asyncio.create_task(self._keep_fresh())
-
-    async def stop(self) -> None:
-        if self._task:
-            self._task.cancel()
-            await asyncio.gather(self._task, return_exceptions=True)
+        self._cache = cache
 
     async def models(self, provider: LLMProvider) -> list[ListedModel]:
-        await self._loaded.wait()
-        return self._models.get(provider.name, [])
+        if not provider.is_configured:
+            return []
+        try:
+            saved = await self._cache.get(_cache_key(provider))
+        except RedisError:
+            logger.exception("Could not read the %s models", provider.name)
+            return []
+        return [ListedModel(*fields) for fields in json.loads(saved)] if saved else []
+
+    async def refresh(self) -> None:
+        """A provider that fails keeps its previous list and does not stop the others."""
+        configured = [provider for provider in self.providers if provider.is_configured]
+        results = await asyncio.gather(
+            *(self._refresh(provider) for provider in configured), return_exceptions=True
+        )
+        failed = {
+            provider.name: result
+            for provider, result in zip(configured, results, strict=True)
+            if isinstance(result, BaseException)
+        }
+        if failed:
+            raise ModelListError(f"Could not list models: {failed}")
+
+    async def _refresh(self, provider: LLMProvider) -> None:
+        models = sorted(
+            await provider.list_models(),
+            key=lambda model: (model.released, model.label),
+            reverse=True,
+        )
+        await self._cache.set(_cache_key(provider), json.dumps(models))
 
     async def offers(self, model: str) -> bool:
         if model == self.default_model:  # chosen by the server, so it works even if listing fails
@@ -57,20 +86,6 @@ class ModelCatalog:
         name = model.partition(":")[0]
         return next(provider for provider in self.providers if provider.name == name)
 
-    async def _keep_fresh(self) -> None:
-        while True:
-            configured = [provider for provider in self.providers if provider.is_configured]
-            succeeded = await asyncio.gather(*(self._refresh(provider) for provider in configured))
-            self._loaded.set()
-            await asyncio.sleep(_REFRESH_SECONDS if all(succeeded) else _RETRY_SECONDS)
 
-    async def _refresh(self, provider: LLMProvider) -> bool:
-        try:
-            models = await provider.list_models()
-        except Exception:  # keep the previous list; one provider must not break the others
-            logger.exception("Could not list %s models", provider.name)
-            return False
-        self._models[provider.name] = sorted(
-            models, key=lambda model: (model.released, model.label), reverse=True
-        )
-        return True
+def _cache_key(provider: LLMProvider) -> str:
+    return f"models:{provider.name}"

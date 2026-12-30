@@ -1,16 +1,73 @@
+x-app: &app
+  image: ai-avatar-tutor
+  build:
+    context: .
+    target: runtime
+  env_file: .env
+  environment:
+    REDIS_URL: redis://redis:6379/0
+    CHROMA_HOST: chroma
+  volumes:
+    - tutor-data:/data
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+
+x-worker: &worker
+  <<: *app
+  depends_on:
+    api:  # it migrates the database first
+      condition: service_healthy
+  healthcheck:
+    test: ["CMD-SHELL", "celery -b $$REDIS_URL inspect ping -d celery@$$HOSTNAME"]
+    interval: 60s
+    timeout: 20s
+    start_period: 60s
+
 services:
   api:
-    build:
-      context: .
-      target: runtime
-    env_file: .env
+    <<: *app
     ports:
       # Reachable from this computer only: put an HTTPS proxy in front to publish it.
       - "127.0.0.1:${API_PORT:-8000}:8000"
+    depends_on:
+      redis:
+        condition: service_healthy
+      chroma:
+        condition: service_healthy
+
+  # Makes uploaded files searchable.
+  document-worker:
+    <<: *worker
+    command: celery -A app.jobs.worker worker -Q documents -c ${DOCUMENT_WORKERS:-2} -l INFO
+
+  # Emails and scheduled jobs, so they never wait behind a long video.
+  quick-worker:
+    <<: *worker
+    command: celery -A app.jobs.worker worker -Q quick -c 1 -l INFO
+
+  # Starts the scheduled jobs. Run only one.
+  scheduler:
+    <<: *worker
+    command: celery -A app.jobs.worker beat -s /tmp/schedule -l INFO
+    healthcheck:
+      disable: true
+
+  redis:
+    image: redis:8-alpine
+    command: redis-server --save "" --appendonly no
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+    restart: unless-stopped
+
+  chroma:
+    image: chromadb/chroma:1.5.9  # keep the same as in uv.lock
     volumes:
-      - tutor-data:/data
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
+      - chroma-data:/data
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/localhost/8000"]
+      interval: 5s
     restart: unless-stopped
 
   test:
@@ -23,3 +80,4 @@ services:
 
 volumes:
   tutor-data:
+  chroma-data:

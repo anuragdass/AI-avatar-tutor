@@ -9,9 +9,9 @@ from fastapi import UploadFile
 from app.core.errors import DocumentNotFoundError, EmptyFileError, UnsupportedFileError
 from app.db.models import DocumentRecord
 from app.db.repository import DocumentRepository
+from app.jobs.queue import JobQueue
 from app.rag.files import EXTENSION_KINDS, file_extension
 from app.rag.vector_store import ChunkStore
-from app.services.ingestion import IngestionService
 
 
 def _display_name(filename: str) -> str:
@@ -27,12 +27,12 @@ class DocumentService:
         *,
         repository: DocumentRepository,
         chunks: ChunkStore,
-        ingestion: IngestionService,
+        jobs: JobQueue,
         uploads_dir: Path,
     ) -> None:
         self._repository = repository
         self._chunks = chunks
-        self._ingestion = ingestion
+        self._jobs = jobs
         self._uploads_dir = uploads_dir
 
     async def upload(self, user_id: str, file: UploadFile) -> DocumentRecord:
@@ -62,7 +62,7 @@ class DocumentService:
         except BaseException:
             path.unlink(missing_ok=True)
             raise
-        self._ingestion.enqueue(record.id)
+        await self._jobs.process_document(record.id)
         return record
 
     @staticmethod
