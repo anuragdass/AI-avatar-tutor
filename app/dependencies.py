@@ -14,10 +14,11 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.auth.mailer import Mailer
 from app.auth.repository import AccountRepository
 from app.auth.service import AuthService
-from app.core.config import Settings
+from app.core.config import Settings, TutorMode
 from app.db.models import User
 from app.db.repository import DocumentRepository
-from app.providers.registry import create_providers
+from app.llm.catalog import ModelCatalog
+from app.providers.registry import create_session_providers
 from app.rag.clients import AIClients
 from app.rag.media_loader import MediaLoader
 from app.rag.vector_store import ChunkStore
@@ -30,6 +31,7 @@ from app.services.sessions import SessionService
 @dataclass(frozen=True)
 class Services:
     settings: Settings
+    catalog: ModelCatalog
     auth: AuthService
     mailer: Mailer
     repository: DocumentRepository
@@ -54,7 +56,8 @@ async def run_services(
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     repository = DocumentRepository(sessions)
     chunks = ChunkStore(settings.vectors_dir, ai.embeddings, settings.embedding_model)
-    ingestion_model = ai.chat_model(settings.ingestion_model)
+    catalog = ModelCatalog(ai.llm_providers, settings.default_chat_model)
+    ingestion_model = catalog.create(settings.ingestion_model)
     ingestion = IngestionService(
         repository=repository,
         chunks=chunks,
@@ -67,9 +70,11 @@ async def run_services(
         workers=settings.ingestion_workers,
     )
     try:
+        catalog.start()
         await ingestion.start()
         yield Services(
             settings=settings,
+            catalog=catalog,
             auth=AuthService(settings, AccountRepository(sessions), mailer),
             mailer=mailer,
             repository=repository,
@@ -83,15 +88,22 @@ async def run_services(
             chat=ChatService(
                 repository=repository,
                 chunks=chunks,
-                chat_model=ai.chat_model,
+                chat_model=catalog.create,
                 top_k=settings.retrieval_top_k,
                 min_score=settings.retrieval_min_score,
                 history_messages=settings.history_messages,
             ),
-            sessions=SessionService(create_providers(settings, http)),
+            sessions=SessionService(
+                create_session_providers(settings, http),
+                defaults={
+                    TutorMode.AUDIO: settings.default_audio_provider,
+                    TutorMode.VIDEO: settings.default_video_provider,
+                },
+            ),
         )
     finally:
         await ingestion.stop()
+        await catalog.stop()
         await engine.dispose()
 
 

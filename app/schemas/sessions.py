@@ -1,22 +1,63 @@
 from datetime import datetime
+from typing import Annotated, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.core.config import TutorMode
 
 
+class SessionProviderRead(BaseModel):
+    id: str
+    label: str
+    available: bool = Field(description="False when the server has no key for this provider")
+
+
 class TutorModeRead(BaseModel):
     mode: TutorMode
-    provider: str
-    available: bool
+    default: str | None = Field(description="Null when no provider for this mode is available")
+    providers: list[SessionProviderRead]
 
 
 class TutorSessionCreate(BaseModel):
     mode: TutorMode
+    provider: str | None = Field(default=None, description="Defaults to the mode's default")
+
+
+class OpenAIConnection(BaseModel):
+    provider: Literal["openai"] = "openai"
+    token: str
+    expires_at: datetime
+
+
+class ElevenLabsConnection(BaseModel):
+    """Each token opens one WebSocket. To reconnect, create a new session."""
+
+    provider: Literal["elevenlabs"] = "elevenlabs"
+    speech_token: str
+    speech_model: str
+    voice_id: str
+    transcription_token: str
+    transcription_model: str
+    expires_at: datetime
+
+
+class AnamConnection(BaseModel):
+    provider: Literal["anam"] = "anam"
+    token: str
+    expires_at: datetime
+
+
+class LiveAvatarConnection(BaseModel):
+    provider: Literal["liveavatar"] = "liveavatar"
+    token: str
+
+
+Connection = Annotated[
+    OpenAIConnection | ElevenLabsConnection | AnamConnection | LiveAvatarConnection,
+    Field(discriminator="provider"),
+]
 
 
 class TutorSession(BaseModel):
     mode: TutorMode
-    provider: str
-    token: str
-    expires_at: datetime
+    connection: Connection

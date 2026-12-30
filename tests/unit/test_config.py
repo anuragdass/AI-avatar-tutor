@@ -10,7 +10,11 @@ from app.core.config import Settings
     "values",
     [
         {"openai_api_key": ""},
-        {"default_chat_model": "nope"},
+        {"default_chat_model": "gpt-6.1-terra"},  # no provider
+        {"default_chat_model": "nobody:model"},
+        {"default_chat_model": "anthropic:claude-opus-5-6"},  # no key
+        {"ingestion_model": "google:"},
+        {"default_video_provider": "openai"},
         {"chunk_size": 10, "chunk_overlap": 10},
     ],
 )
@@ -31,3 +35,9 @@ def test_production_needs_email_and_https(missing: str) -> None:
     del values[missing]
     with pytest.raises(ValidationError):
         Settings.model_validate(values)
+
+
+def test_empty_lines_in_the_env_file_mean_not_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name, value in {"DEBUG": "true", "OPENAI_API_KEY": "test", "GOOGLE_API_KEY": ""}.items():
+        monkeypatch.setenv(name, value)
+    assert Settings().google_api_key is None

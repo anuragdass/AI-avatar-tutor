@@ -1,28 +1,51 @@
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 from app.core.config import TutorMode
-from app.core.errors import ProviderNotConfiguredError
+from app.core.errors import ProviderNotConfiguredError, UnknownProviderError
 from app.providers.base import SessionProvider
-from app.schemas.sessions import TutorModeRead, TutorSession
+from app.schemas.sessions import SessionProviderRead, TutorModeRead, TutorSession
 
 
 class SessionService:
-    """Starts audio or video sessions with whichever provider is configured."""
+    """Starts audio or video sessions with the provider the user chose."""
 
-    def __init__(self, providers: Mapping[TutorMode, SessionProvider]) -> None:
+    def __init__(
+        self,
+        providers: Mapping[TutorMode, Sequence[SessionProvider]],
+        defaults: Mapping[TutorMode, str],
+    ) -> None:
         self._providers = providers
+        self._defaults = defaults
 
     def list_modes(self) -> list[TutorModeRead]:
         return [
-            TutorModeRead(mode=mode, provider=provider.name, available=provider.is_configured)
-            for mode, provider in self._providers.items()
+            TutorModeRead(
+                mode=mode,
+                default=default.name if (default := self._default(mode)) else None,
+                providers=[
+                    SessionProviderRead(
+                        id=provider.name, label=provider.label, available=provider.is_configured
+                    )
+                    for provider in providers
+                ],
+            )
+            for mode, providers in self._providers.items()
         ]
 
-    async def create(self, mode: TutorMode) -> TutorSession:
-        provider = self._providers[mode]
-        if not provider.is_configured:
-            raise ProviderNotConfiguredError(f"The {mode} tutor is not set up on this server.")
-        token = await provider.create_token()
-        return TutorSession(
-            mode=mode, provider=provider.name, token=token.value, expires_at=token.expires_at
-        )
+    async def create(self, mode: TutorMode, provider_name: str | None) -> TutorSession:
+        provider = self._find(mode, provider_name) if provider_name else self._default(mode)
+        if provider is None or not provider.is_configured:
+            raise ProviderNotConfiguredError(f"This {mode} tutor is not set up on this server.")
+        return TutorSession(mode=mode, connection=await provider.connect())
+
+    def _find(self, mode: TutorMode, name: str) -> SessionProvider:
+        for provider in self._providers[mode]:
+            if provider.name == name:
+                return provider
+        raise UnknownProviderError(f"There is no {mode} provider with this name.")
+
+    def _default(self, mode: TutorMode) -> SessionProvider | None:
+        """The provider from settings, or another one when that has no key."""
+        available = [provider for provider in self._providers[mode] if provider.is_configured]
+        preferred = [provider for provider in available if provider.name == self._defaults[mode]]
+        return next(iter(preferred or available), None)

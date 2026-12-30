@@ -1,4 +1,4 @@
-"""Model list, health, host checks and migrations."""
+"""Health, host checks and migrations."""
 
 from pathlib import Path
 
@@ -6,14 +6,6 @@ import httpx
 import pytest
 from alembic import command
 from alembic.config import Config
-
-from app.core.config import Settings
-
-
-async def test_models_match_settings(client: httpx.AsyncClient, settings: Settings) -> None:
-    body = (await client.get("/api/v1/models")).json()
-    assert body["default"] == settings.default_chat_model
-    assert [model["id"] for model in body["models"]] == [m.id for m in settings.chat_models]
 
 
 async def test_health(client: httpx.AsyncClient) -> None:

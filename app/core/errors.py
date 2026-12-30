@@ -82,6 +82,11 @@ class UnknownModelError(AppError):
     code = "unknown_model"
 
 
+class UnknownProviderError(AppError):
+    status_code = 422
+    code = "unknown_provider"
+
+
 class ProviderNotConfiguredError(AppError):
     status_code = 503
     code = "provider_not_configured"

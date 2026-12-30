@@ -89,12 +89,13 @@ async def test_look_without_a_camera(client: httpx.AsyncClient, upload: Upload, 
     assert spoken_text(await ask(client, user("Can you see me?"))) == prompts.NO_CAMERA_REPLY
 
 
-async def test_uses_the_selected_model(
+async def test_a_reply_without_text_is_explained(
     client: httpx.AsyncClient, upload: Upload, ai: FakeAI
 ) -> None:
+    """Providers end a reply this way when their safety system declines it."""
     await upload("rocks.txt", b"Volcanoes erupt")
-    await ask(client, user("Hi"), model="gpt-6.3-astra")
-    assert ai.model.requested_models[-1] == "gpt-6.3-astra"
+    ai.model.reply = ""
+    assert spoken_text(await ask(client, user("Hi"))) == prompts.DECLINED_REPLY
 
 
 async def test_model_failure_is_reported_in_the_stream(

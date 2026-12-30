@@ -96,4 +96,5 @@ NOT_COVERED_REPLY = (
     "I couldn't find that in your files, so I can't answer it. "
     "Is there something else in them you'd like to go over?"
 )
+DECLINED_REPLY = "I can't help with that one. Shall we go back to your files?"
 NO_CAMERA_REPLY = "I can't see you right now. Turn on your camera and ask me again."

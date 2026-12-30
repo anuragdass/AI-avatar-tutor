@@ -1,19 +1,22 @@
-"""Provider names used in settings. To add a provider, write its class and list it here."""
+"""Who can hear and speak in each mode. To add a provider, write its class and list it here."""
 
 import httpx
 
 from app.core.config import Settings, TutorMode
 from app.providers.anam import AnamProvider
 from app.providers.base import SessionProvider
+from app.providers.elevenlabs import ElevenLabsProvider
+from app.providers.liveavatar import LiveAvatarProvider
 from app.providers.openai_realtime import OpenAIRealtimeProvider
 
 
-def create_providers(
+def create_session_providers(
     settings: Settings, http: httpx.AsyncClient
-) -> dict[TutorMode, SessionProvider]:
-    audio = {"openai": OpenAIRealtimeProvider}
-    video = {"anam": AnamProvider}
+) -> dict[TutorMode, list[SessionProvider]]:
     return {
-        TutorMode.AUDIO: audio[settings.audio_provider](settings, http),
-        TutorMode.VIDEO: video[settings.video_provider](settings, http),
+        TutorMode.AUDIO: [
+            OpenAIRealtimeProvider(settings, http),
+            ElevenLabsProvider(settings, http),
+        ],
+        TutorMode.VIDEO: [AnamProvider(settings, http), LiveAvatarProvider(settings, http)],
     }

@@ -12,10 +12,10 @@ from app.schemas.chat import ChatRequest
 router = APIRouter(prefix="/chat", tags=["chat"])
 
 
-def resolve_model(request: ChatRequest, services: ServicesDep) -> str:
+async def resolve_model(request: ChatRequest, services: ServicesDep) -> str:
     """Runs before streaming starts, so a bad model is a normal HTTP error."""
-    model_id = request.model or services.settings.default_chat_model
-    if services.settings.find_chat_model(model_id) is None:
+    model_id = request.model or services.catalog.default_model
+    if not await services.catalog.offers(model_id):
         raise UnknownModelError("This model is not available.")
     return model_id
 

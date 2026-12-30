@@ -121,16 +121,21 @@ class ChatService:
     ) -> TurnPlan:
         files = "\n".join(f"- {document.filename}" for document in documents)
         system = SystemMessage(prompts.PLANNER_PROMPT.format(files=files))
-        plan = await model.with_structured_output(TurnPlan).ainvoke([system, *history])
+        planner = model.with_structured_output(TurnPlan, method="json_schema")
+        plan = await planner.ainvoke([system, *history])
         return TurnPlan.model_validate(plan)
 
     async def _speak(
         self, model: BaseChatModel, task: str, history: list[BaseMessage]
     ) -> AsyncIterator[TokenEvent]:
         system = SystemMessage(prompts.TUTOR_PROMPT.format(task=task))
+        spoke = False
         async for chunk in model.astream([system, *history]):
             if chunk.text:
+                spoke = True
                 yield TokenEvent(text=chunk.text)
+        if not spoke:  # the provider's safety system can end a reply without any text
+            yield TokenEvent(text=prompts.DECLINED_REPLY)
 
 
 def _to_messages(messages: list[ChatMessage], image: CameraFrame | None) -> list[BaseMessage]:

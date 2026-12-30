@@ -1,4 +1,4 @@
-"""Stand-ins for OpenAI that need no network."""
+"""Stand-ins for the AI services that need no network."""
 
 import asyncio
 import hashlib
@@ -12,9 +12,11 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from langchain_core.runnables import Runnable, RunnableLambda
-from pydantic import Field
+from pydantic import Field, SecretStr
 
 from app.auth.mailer import Email
+from app.core.config import LLMProviderName
+from app.llm.base import ListedModel, LLMProvider
 from app.rag.clients import AIClients
 from app.services.chat import TurnPlan
 
@@ -63,7 +65,7 @@ class FakeChatModel(BaseChatModel):
         if self.error:
             raise self.error
         try:
-            for word in re.findall(r"\S+\s*", self.reply):
+            for word in re.findall(r"\S+\s*", self.reply) or [""]:
                 yield ChatGenerationChunk(message=AIMessageChunk(content=word))
                 await asyncio.sleep(self.token_delay)
         finally:
@@ -78,22 +80,42 @@ class FakeChatModel(BaseChatModel):
         return RunnableLambda(plan)
 
 
+class FakeLLMProvider(LLMProvider):
+    def __init__(self, name: LLMProviderName, key: str, model: FakeChatModel) -> None:
+        super().__init__(SecretStr(key), "")
+        self.name, self.label = name, name.title()  # type: ignore[misc]
+        self.list_error: Exception | None = None
+        self._model = model
+
+    async def list_models(self) -> list[ListedModel]:
+        if self.list_error:
+            raise self.list_error
+        return [ListedModel("old", "Old", "2025-01-01"), ListedModel("new", "New", "2026-01-01")]
+
+    def _build(self, model_id: str, effort: str | None) -> BaseChatModel:
+        return self._model
+
+    def create(self, model_id: str) -> BaseChatModel:
+        self._model.requested_models.append(f"{self.name}:{model_id}")
+        return self._model
+
+
 class FakeAI:
     def __init__(self) -> None:
         self.model = FakeChatModel()
+        keys = {"openai": "test", "anthropic": "test", "google": ""}
+        self.llms = [
+            FakeLLMProvider(LLMProviderName(name), key, self.model) for name, key in keys.items()
+        ]
         self.transcript = "Glaciers carve valleys slowly"
         self.transcribed: list[bytes] = []
 
     def clients(self) -> AIClients:
-        def chat_model(model_id: str) -> BaseChatModel:
-            self.model.requested_models.append(model_id)
-            return self.model
-
         async def transcribe(audio_mp3: bytes) -> str:
             self.transcribed.append(audio_mp3)
             return self.transcript
 
-        return AIClients(chat_model, WordEmbeddings(), transcribe)
+        return AIClients(self.llms, WordEmbeddings(), transcribe)
 
 
 class FakeMailer:

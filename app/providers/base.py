@@ -5,50 +5,65 @@ It never decides what to say: that always comes from the chat endpoint.
 """
 
 import logging
-from datetime import datetime
-from typing import Any, NamedTuple, Protocol
+from abc import ABC, abstractmethod
+from typing import Any, ClassVar
 
 import httpx
 from pydantic import SecretStr
 
+from app.core.config import Settings
 from app.core.errors import ProviderError
+from app.schemas.sessions import Connection
 
 logger = logging.getLogger(__name__)
 
 
-class SessionToken(NamedTuple):
-    value: str
-    expires_at: datetime
+class SessionProvider(ABC):
+    name: ClassVar[str]
+    label: ClassVar[str]
 
+    def __init__(self, settings: Settings, http: httpx.AsyncClient) -> None:
+        self._settings = settings
+        self._http = http
 
-class SessionProvider(Protocol):
     @property
-    def name(self) -> str: ...
+    @abstractmethod
+    def _key(self) -> SecretStr | None: ...
 
     @property
-    def is_configured(self) -> bool: ...
+    def is_configured(self) -> bool:
+        return bool(self._key and self._key.get_secret_value())
 
-    async def create_token(self) -> SessionToken:
-        """Create a short-lived token that is safe to give to the browser."""
-        ...
+    @abstractmethod
+    async def connect(self) -> Connection:
+        """Create short-lived credentials that are safe to give to the browser."""
+
+    def _secret(self) -> str:
+        return self._key.get_secret_value() if self._key else ""
+
+    async def _post(
+        self,
+        url: str,
+        *,
+        headers: dict[str, str],
+        json: dict[str, Any] | None = None,
+        params: dict[str, int] | None = None,
+    ) -> dict[str, Any]:
+        try:
+            response = await self._http.post(url, headers=headers, json=json, params=params)
+            response.raise_for_status()
+            result = response.json()
+        except httpx.HTTPStatusError as exc:
+            logger.error(
+                "%s returned %s: %s", self.name, exc.response.status_code, exc.response.text[:500]
+            )
+            raise ProviderError("The tutor's voice service refused the request.") from exc
+        except (httpx.HTTPError, ValueError) as exc:
+            raise ProviderError("The tutor's voice service is not available.") from exc
+        if not isinstance(result, dict):
+            raise unexpected_reply()
+        return result
 
 
-async def post_json(
-    http: httpx.AsyncClient, provider: str, url: str, key: SecretStr, body: dict[str, Any]
-) -> dict[str, Any]:
-    try:
-        response = await http.post(
-            url, headers={"Authorization": f"Bearer {key.get_secret_value()}"}, json=body
-        )
-        response.raise_for_status()
-        result = response.json()
-    except httpx.HTTPStatusError as exc:
-        logger.error(
-            "%s returned %s: %s", provider, exc.response.status_code, exc.response.text[:500]
-        )
-        raise ProviderError("The tutor's voice service refused the request.") from exc
-    except (httpx.HTTPError, ValueError) as exc:
-        raise ProviderError("The tutor's voice service is not available.") from exc
-    if not isinstance(result, dict):
-        raise ProviderError("The tutor's voice service sent an unexpected reply.")
-    return result
+def unexpected_reply() -> ProviderError:
+    return ProviderError("The tutor's voice service sent an unexpected reply.")

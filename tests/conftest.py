@@ -24,8 +24,10 @@ def settings(tmp_path: Path) -> Settings:
     return Settings.model_validate(
         {
             "debug": True,
-            "openai_api_key": "test",
-            "anam_api_key": "anam-test",
+            "openai_api_key": "openai-secret-key",
+            "elevenlabs_api_key": "elevenlabs-secret-key",
+            "anam_api_key": "anam-secret-key",
+            "liveavatar_api_key": "liveavatar-secret-key",
             "data_dir": tmp_path,
         }
     )

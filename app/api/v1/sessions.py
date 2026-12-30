@@ -8,7 +8,7 @@ router = APIRouter(prefix="/tutor", tags=["tutor"])
 
 @router.get("/modes")
 async def list_modes(services: ServicesDep) -> list[TutorModeRead]:
-    """List the audio and video modes, and whether each one is set up."""
+    """List the audio and video providers, and whether each one is set up."""
     return services.sessions.list_modes()
 
 
@@ -16,6 +16,6 @@ async def list_modes(services: ServicesDep) -> list[TutorModeRead]:
 async def create_session(
     request: TutorSessionCreate, response: Response, services: ServicesDep
 ) -> TutorSession:
-    """Start an audio or video session. To switch mode, end it and create another."""
+    """Start an audio or video session. To switch mode or provider, end it and create another."""
     response.headers["Cache-Control"] = "no-store"
-    return await services.sessions.create(request.mode)
+    return await services.sessions.create(request.mode, request.provider)

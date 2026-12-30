@@ -14,7 +14,7 @@ from app.core.config import Settings, get_settings
 from app.core.errors import register_error_handlers
 from app.core.logging import configure_logging
 from app.dependencies import run_services
-from app.rag.clients import AIClients, create_openai_clients
+from app.rag.clients import AIClients, create_ai_clients
 
 _DEFAULT_MAX_BODY_BYTES = 20 * 1024 * 1024
 
@@ -35,7 +35,7 @@ def create_app(
             http or httpx.AsyncClient(timeout=15) as client,
             run_services(
                 settings,
-                ai or create_openai_clients(settings),
+                ai or create_ai_clients(settings),
                 client,
                 mailer or create_mailer(settings),
             ) as services,

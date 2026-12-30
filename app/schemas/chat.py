@@ -40,7 +40,9 @@ class CameraFrame(BaseModel):
 class ChatRequest(BaseModel):
     """An empty `messages` list asks the tutor to open the session."""
 
-    model: str | None = Field(default=None, description="Defaults to the server's default model")
+    model: str | None = Field(
+        default=None, description="An id from GET /models. Defaults to the server's default model"
+    )
     messages: list[ChatMessage] = Field(default_factory=list, max_length=2000)
     image: CameraFrame | None = None
 

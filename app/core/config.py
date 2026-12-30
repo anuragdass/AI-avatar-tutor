@@ -6,10 +6,14 @@ from pathlib import Path
 from typing import Literal, Self
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, Field, SecretStr, model_validator
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-ReasoningEffort = Literal["none", "low", "medium", "high"]
+
+class LLMProviderName(StrEnum):
+    OPENAI = "openai"
+    ANTHROPIC = "anthropic"
+    GOOGLE = "google"
 
 
 class TutorMode(StrEnum):
@@ -17,26 +21,8 @@ class TutorMode(StrEnum):
     VIDEO = "video"
 
 
-class ChatModelOption(BaseModel):
-    """A chat model the user may select. It must accept image input."""
-
-    id: str
-    label: str
-    reasoning_effort: ReasoningEffort
-
-
-DEFAULT_CHAT_MODELS = [
-    ChatModelOption(id="gpt-6.1-terra", label="GPT-6.1 Terra (fast)", reasoning_effort="none"),
-    ChatModelOption(id="gpt-6-luna", label="GPT-6 Luna (lowest cost)", reasoning_effort="none"),
-    ChatModelOption(id="gpt-6.2-sol", label="GPT-6.2 Sol (balanced)", reasoning_effort="low"),
-    ChatModelOption(
-        id="gpt-6.3-astra", label="GPT-6.3 Astra (most capable)", reasoning_effort="low"
-    ),
-]
-
-
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=".env", env_ignore_empty=True, extra="ignore")
 
     # Off by default, so a missing setting is safe. On: no email verification, emails go to the
     # log, cookies work without HTTPS, and /docs is available.
@@ -54,21 +40,34 @@ class Settings(BaseSettings):
     smtp_from: str | None = None
     smtp_security: Literal["starttls", "tls", "none"] = "starttls"
 
+    # OpenAI also makes files searchable and transcribes uploads, so its key is always needed.
     openai_api_key: SecretStr = Field(min_length=1)
     openai_base_url: str = "https://api.openai.com/v1"
-    chat_models: list[ChatModelOption] = Field(default=DEFAULT_CHAT_MODELS, min_length=1)
-    default_chat_model: str = "gpt-6.1-terra"
-    ingestion_model: str = "gpt-6.1-terra"
+    anthropic_api_key: SecretStr | None = None
+    anthropic_base_url: str = "https://api.anthropic.com"
+    google_api_key: SecretStr | None = None
+    google_base_url: str = "https://generativelanguage.googleapis.com"
+
+    # Chat models are named provider:model. GET /api/v1/models lists them.
+    default_chat_model: str = "openai:gpt-6.1-terra"
+    ingestion_model: str = "openai:gpt-6.1-terra"
     embedding_model: str = "text-embedding-3-small"
     transcription_model: str = "gpt-transcribe"
 
-    # Who hears and speaks in each mode. See app/providers/registry.py.
-    audio_provider: Literal["openai"] = "openai"
-    video_provider: Literal["anam"] = "anam"
+    # Who hears and speaks when the user does not choose. See app/providers/registry.py.
+    default_audio_provider: Literal["openai", "elevenlabs"] = "openai"
+    default_video_provider: Literal["anam", "liveavatar"] = "anam"
 
-    speech_model: str = "gpt-realtime-2.1-mini"
-    speech_voice: str = "marin"
-    live_transcription_model: str = "gpt-live-transcribe"
+    openai_speech_model: str = "gpt-realtime-2.1-mini"
+    openai_speech_voice: str = "marin"
+    openai_live_transcription_model: str = "gpt-live-transcribe"
+
+    elevenlabs_api_key: SecretStr | None = None
+    elevenlabs_base_url: str = "https://api.elevenlabs.io"
+    elevenlabs_voice_id: str = "Xb7hH8MSUJpSbSDYk0k2"
+    elevenlabs_speech_model: str = "eleven_flash_v2_5"
+    elevenlabs_transcription_model: str = "scribe_v3_live"
+    elevenlabs_max_session_seconds: int = Field(default=3600, gt=0)
 
     anam_api_key: SecretStr | None = None
     anam_base_url: str = "https://api.anam.ai"
@@ -76,6 +75,13 @@ class Settings(BaseSettings):
     anam_avatar_id: str = "071b0286-4cce-4808-bee2-e642f1062de3"
     anam_avatar_model: str = "cara-4.1-express"
     anam_voice_id: str = "de23e340-1416-4dd8-977d-065a7ca11697"
+
+    liveavatar_api_key: SecretStr | None = None
+    liveavatar_base_url: str = "https://api.liveavatar.com"
+    liveavatar_avatar_id: str = "dd73ea75-1218-4ef3-92ce-606d5f7fbc0a"
+    liveavatar_voice_id: str | None = None  # the avatar's own voice
+    liveavatar_language: str = "en"
+    liveavatar_sandbox: bool = False  # free, but each session ends after about a minute
 
     max_upload_mb: int = Field(default=500, gt=0)
     ingestion_workers: int = Field(default=2, gt=0)
@@ -87,8 +93,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _check_consistency(self) -> Self:
-        if self.default_chat_model not in {model.id for model in self.chat_models}:
-            raise ValueError("DEFAULT_CHAT_MODEL must be one of CHAT_MODELS")
+        self._check_model("DEFAULT_CHAT_MODEL", self.default_chat_model)
+        self._check_model("INGESTION_MODEL", self.ingestion_model)
         if self.chunk_overlap >= self.chunk_size:
             raise ValueError("CHUNK_OVERLAP must be smaller than CHUNK_SIZE")
         if self.smtp_host and not self.smtp_from:
@@ -99,6 +105,18 @@ class Settings(BaseSettings):
             if not self.frontend_url.startswith("https://"):
                 raise ValueError("FRONTEND_URL must use https unless DEBUG=true")
         return self
+
+    def _check_model(self, setting: str, model: str) -> None:
+        keys = {
+            LLMProviderName.OPENAI: self.openai_api_key,
+            LLMProviderName.ANTHROPIC: self.anthropic_api_key,
+            LLMProviderName.GOOGLE: self.google_api_key,
+        }
+        provider, _, model_id = model.partition(":")
+        if provider not in keys or not model_id:
+            raise ValueError(f"{setting} must be provider:model, for {', '.join(keys)}")
+        if not keys[LLMProviderName(provider)]:
+            raise ValueError(f"{setting} needs {provider.upper()}_API_KEY")
 
     @property
     def require_email_verification(self) -> bool:
@@ -133,9 +151,6 @@ class Settings(BaseSettings):
     @property
     def database_url(self) -> str:
         return f"sqlite+aiosqlite:///{self.database_path}"
-
-    def find_chat_model(self, model_id: str) -> ChatModelOption | None:
-        return next((model for model in self.chat_models if model.id == model_id), None)
 
 
 @lru_cache

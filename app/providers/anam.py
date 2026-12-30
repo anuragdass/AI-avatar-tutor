@@ -2,12 +2,10 @@
 
 from datetime import UTC, datetime, timedelta
 
-import httpx
 from pydantic import SecretStr
 
-from app.core.config import Settings
-from app.core.errors import ProviderError
-from app.providers.base import SessionToken, post_json
+from app.providers.base import SessionProvider, unexpected_reply
+from app.schemas.sessions import AnamConnection
 
 # Turns off Anam's own model, so it only says what we send it.
 _CLIENT_SIDE_LLM = "CUSTOMER_CLIENT_V1"
@@ -15,27 +13,21 @@ _TOKEN_LIFETIME = timedelta(minutes=5)
 _MAX_SESSIONS = 3  # the Anam SDK tries a failed start up to three times
 
 
-class AnamProvider:
+class AnamProvider(SessionProvider):
     name = "anam"
-
-    def __init__(self, settings: Settings, http: httpx.AsyncClient) -> None:
-        self._settings = settings
-        self._http = http
-        self._key = settings.anam_api_key or SecretStr("")
+    label = "Anam"
 
     @property
-    def is_configured(self) -> bool:
-        return bool(self._key.get_secret_value())
+    def _key(self) -> SecretStr | None:
+        return self._settings.anam_api_key
 
-    async def create_token(self) -> SessionToken:
+    async def connect(self) -> AnamConnection:
         settings = self._settings
         expires_at = datetime.now(UTC) + _TOKEN_LIFETIME
-        result = await post_json(
-            self._http,
-            self.name,
+        result = await self._post(
             f"{settings.anam_base_url}/v1/auth/session-token",
-            self._key,
-            {
+            headers={"Authorization": f"Bearer {self._secret()}"},
+            json={
                 "maxSessions": _MAX_SESSIONS,
                 "expiresInSeconds": int(_TOKEN_LIFETIME.total_seconds()),
                 "personaConfig": {
@@ -48,6 +40,6 @@ class AnamProvider:
             },
         )
         try:
-            return SessionToken(str(result["sessionToken"]), expires_at)
-        except KeyError as exc:
-            raise ProviderError("The tutor's voice service sent an unexpected reply.") from exc
+            return AnamConnection(token=result["sessionToken"], expires_at=expires_at)
+        except (KeyError, ValueError) as exc:
+            raise unexpected_reply() from exc
