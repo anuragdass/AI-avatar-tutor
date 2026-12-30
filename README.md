@@ -45,6 +45,8 @@ Slow work runs in Celery (`app/jobs`), never in the API:
 - OpenAI's moderation model checks each message and reply. If it is down, lessons continue.
 - Each user has limits on messages, uploads and sessions. See `app/core/config.py`.
 
+Planned search improvements are in [docs/rag-improvements.md](docs/rag-improvements.md).
+
 ## Develop
 
 ```sh
