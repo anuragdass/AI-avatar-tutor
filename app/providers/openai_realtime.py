@@ -26,11 +26,14 @@ class OpenAIRealtimeProvider(SessionProvider):
     def _key(self) -> SecretStr | None:
         return self._settings.openai_api_key
 
-    async def connect(self) -> OpenAIConnection:
+    async def connect(self, user_tag: str) -> OpenAIConnection:
         settings = self._settings
         result = await self._post(
             f"{settings.openai_base_url}/realtime/client_secrets",
-            headers={"Authorization": f"Bearer {self._secret()}"},
+            headers={
+                "Authorization": f"Bearer {self._secret()}",
+                "OpenAI-Safety-Identifier": user_tag,
+            },
             json={
                 "session": {
                     "type": "realtime",

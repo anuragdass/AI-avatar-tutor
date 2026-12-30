@@ -16,7 +16,7 @@ class LiveAvatarProvider(SessionProvider):
     def _key(self) -> SecretStr | None:
         return self._settings.liveavatar_api_key
 
-    async def connect(self) -> LiveAvatarConnection:
+    async def connect(self, user_tag: str) -> LiveAvatarConnection:
         settings = self._settings
         # No `context_id`: without one, LiveAvatar transcribes the user but never answers by itself.
         persona: dict[str, Any] = {"language": settings.liveavatar_language}

@@ -7,7 +7,6 @@ from datetime import timedelta
 
 from app.auth import emails
 from app.auth.mailer import Email, Mailer
-from app.auth.rate_limit import RateLimiter
 from app.auth.repository import AccountRepository
 from app.auth.security import PasswordHasher, hash_token, new_token
 from app.core.config import Settings
@@ -17,6 +16,7 @@ from app.core.errors import (
     InvalidTokenError,
     WeakPasswordError,
 )
+from app.core.rate_limit import RateLimiter
 from app.db.models import TokenPurpose, User, utc_now
 
 SESSION_LIFETIME = timedelta(days=14)

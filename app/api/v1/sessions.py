@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Response, status
 
-from app.dependencies import ServicesDep
+from app.dependencies import CurrentUser, ServicesDep
 from app.schemas.sessions import TutorModeRead, TutorSession, TutorSessionCreate
 
 router = APIRouter(prefix="/tutor", tags=["tutor"])
@@ -14,8 +14,9 @@ async def list_modes(services: ServicesDep) -> list[TutorModeRead]:
 
 @router.post("/sessions", status_code=status.HTTP_201_CREATED)
 async def create_session(
-    request: TutorSessionCreate, response: Response, services: ServicesDep
+    request: TutorSessionCreate, response: Response, user: CurrentUser, services: ServicesDep
 ) -> TutorSession:
     """Start an audio or video session. To switch mode or provider, end it and create another."""
+    services.limits.count_session(user.id)
     response.headers["Cache-Control"] = "no-store"
-    return await services.sessions.create(request.mode, request.provider)
+    return await services.sessions.create(user.id, request.mode, request.provider)

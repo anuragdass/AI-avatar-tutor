@@ -3,9 +3,11 @@
 import asyncio
 import logging
 from collections.abc import Sequence
+from typing import Any
 
 from langchain_core.language_models import BaseChatModel
 
+from app.guardrails.text import user_tag
 from app.llm.base import ListedModel, LLMProvider
 
 logger = logging.getLogger(__name__)
@@ -46,9 +48,14 @@ class ModelCatalog:
         return False
 
     def create(self, model: str) -> BaseChatModel:
-        name, _, model_id = model.partition(":")
-        provider = next(provider for provider in self.providers if provider.name == name)
-        return provider.create(model_id)
+        return self._provider(model).create(model.partition(":")[2])
+
+    def user_options(self, model: str, user_id: str) -> dict[str, Any]:
+        return self._provider(model).user_options(user_tag(user_id))
+
+    def _provider(self, model: str) -> LLMProvider:
+        name = model.partition(":")[0]
+        return next(provider for provider in self.providers if provider.name == name)
 
     async def _keep_fresh(self) -> None:
         while True:

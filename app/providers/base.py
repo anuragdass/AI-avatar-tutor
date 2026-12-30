@@ -35,8 +35,11 @@ class SessionProvider(ABC):
         return bool(self._key and self._key.get_secret_value())
 
     @abstractmethod
-    async def connect(self) -> Connection:
-        """Create short-lived credentials that are safe to give to the browser."""
+    async def connect(self, user_tag: str) -> Connection:
+        """Create short-lived credentials that are safe to give to the browser.
+
+        `user_tag` stands for the user, for providers that trace misuse.
+        """
 
     def _secret(self) -> str:
         return self._key.get_secret_value() if self._key else ""

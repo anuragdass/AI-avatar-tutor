@@ -21,7 +21,7 @@ class AnamProvider(SessionProvider):
     def _key(self) -> SecretStr | None:
         return self._settings.anam_api_key
 
-    async def connect(self) -> AnamConnection:
+    async def connect(self, user_tag: str) -> AnamConnection:
         settings = self._settings
         expires_at = datetime.now(UTC) + _TOKEN_LIFETIME
         result = await self._post(

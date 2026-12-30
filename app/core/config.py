@@ -51,6 +51,9 @@ class Settings(BaseSettings):
     # Chat models are named provider:model. GET /api/v1/models lists them.
     default_chat_model: str = "openai:gpt-6.1-terra"
     ingestion_model: str = "openai:gpt-6.1-terra"
+    # Decides how to handle each message, so it should be fast.
+    router_model: str = "openai:gpt-6-luna"
+    moderation_model: str = "omni-moderation-latest"
     embedding_model: str = "text-embedding-3-small"
     transcription_model: str = "gpt-transcribe"
 
@@ -83,6 +86,12 @@ class Settings(BaseSettings):
     liveavatar_language: str = "en"
     liveavatar_sandbox: bool = False  # free, but each session ends after about a minute
 
+    # Limits per user, because every one of these costs money.
+    chat_turns_per_minute: int = Field(default=30, gt=0)
+    chat_turns_per_day: int = Field(default=1000, gt=0)
+    uploads_per_hour: int = Field(default=30, gt=0)
+    tutor_sessions_per_hour: int = Field(default=30, gt=0)
+
     max_upload_mb: int = Field(default=500, gt=0)
     ingestion_workers: int = Field(default=2, gt=0)
     chunk_size: int = Field(default=1000, gt=0)
@@ -95,6 +104,7 @@ class Settings(BaseSettings):
     def _check_consistency(self) -> Self:
         self._check_model("DEFAULT_CHAT_MODEL", self.default_chat_model)
         self._check_model("INGESTION_MODEL", self.ingestion_model)
+        self._check_model("ROUTER_MODEL", self.router_model)
         if self.chunk_overlap >= self.chunk_size:
             raise ValueError("CHUNK_OVERLAP must be smaller than CHUNK_SIZE")
         if self.smtp_host and not self.smtp_from:

@@ -11,6 +11,7 @@ async def upload_document(
     file: UploadFile, user: CurrentUser, services: ServicesDep
 ) -> DocumentRead:
     """Store a file and process it in the background. Poll it until `ready` or `failed`."""
+    services.limits.count_upload(user.id)
     return DocumentRead.model_validate(await services.documents.upload(user.id, file))
 
 

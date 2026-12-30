@@ -22,7 +22,7 @@ class ElevenLabsProvider(SessionProvider):
     def _key(self) -> SecretStr | None:
         return self._settings.elevenlabs_api_key
 
-    async def connect(self) -> ElevenLabsConnection:
+    async def connect(self, user_tag: str) -> ElevenLabsConnection:
         settings = self._settings
         expires_at = datetime.now(UTC) + _TOKEN_LIFETIME
         speech, transcription = await asyncio.gather(

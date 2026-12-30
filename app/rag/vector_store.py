@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import NamedTuple
 
 import chromadb
 from chromadb.config import Settings as ChromaSettings
@@ -7,6 +8,11 @@ from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
 
 _BATCH_SIZE = 256
+
+
+class Match(NamedTuple):
+    chunk: Document
+    score: float
 
 
 class ChunkStore:
@@ -32,11 +38,12 @@ class ChunkStore:
 
     async def search(
         self, query: str, document_ids: list[str], *, limit: int, min_score: float
-    ) -> list[Document]:
+    ) -> list[Match]:
+        """Best match first."""
         results = await self._store.asimilarity_search_with_relevance_scores(
             query, k=limit, filter={"document_id": {"$in": list(document_ids)}}
         )
-        return [document for document, score in results if score >= min_score]
+        return [Match(chunk, score) for chunk, score in results if score >= min_score]
 
     async def delete(self, document_id: str) -> None:
         await self._store.adelete(where={"document_id": document_id})

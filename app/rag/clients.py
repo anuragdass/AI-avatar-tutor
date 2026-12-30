@@ -1,19 +1,17 @@
 """The external AI services, behind interfaces so tests can replace them."""
 
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
 from langchain_core.embeddings import Embeddings
-from langchain_core.language_models import BaseChatModel
 from langchain_openai import OpenAIEmbeddings
 from openai import AsyncOpenAI
 
 from app.core.config import Settings
+from app.guardrails.moderation import Moderator, create_moderator
 from app.llm.base import LLMProvider
 from app.llm.registry import create_llm_providers
-
-ChatModelFactory = Callable[[str], BaseChatModel]
 
 
 class Transcriber(Protocol):
@@ -25,6 +23,7 @@ class AIClients:
     llm_providers: Sequence[LLMProvider]
     embeddings: Embeddings
     transcribe: Transcriber
+    moderate: Moderator
 
 
 def create_ai_clients(settings: Settings) -> AIClients:
@@ -48,4 +47,5 @@ def create_ai_clients(settings: Settings) -> AIClients:
             openai_api_base=settings.openai_base_url,
         ),
         transcribe=transcribe,
+        moderate=create_moderator(client, settings.moderation_model),
     )

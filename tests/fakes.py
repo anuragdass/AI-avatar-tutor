@@ -16,6 +16,7 @@ from pydantic import Field, SecretStr
 
 from app.auth.mailer import Email
 from app.core.config import LLMProviderName
+from app.guardrails.moderation import Concern
 from app.llm.base import ListedModel, LLMProvider
 from app.rag.clients import AIClients
 from app.services.chat import TurnPlan
@@ -109,13 +110,17 @@ class FakeAI:
         ]
         self.transcript = "Glaciers carve valleys slowly"
         self.transcribed: list[bytes] = []
+        self.concerns: dict[str, Concern] = {}  # by a word in the text
 
     def clients(self) -> AIClients:
         async def transcribe(audio_mp3: bytes) -> str:
             self.transcribed.append(audio_mp3)
             return self.transcript
 
-        return AIClients(self.llms, WordEmbeddings(), transcribe)
+        async def moderate(text: str) -> Concern | None:
+            return next((found for word, found in self.concerns.items() if word in text), None)
+
+        return AIClients(self.llms, WordEmbeddings(), transcribe, moderate)
 
 
 class FakeMailer:

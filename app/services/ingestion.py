@@ -6,11 +6,13 @@ from pathlib import Path
 
 from langchain_core.documents import Document
 from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from app.core.errors import AppError, ContentExtractionError
 from app.db.models import DocumentKind, DocumentRecord, DocumentStatus
 from app.db.repository import DocumentRepository
+from app.guardrails.text import SENSITIVE, clean, enclose
 from app.rag.media_loader import MediaLoader
 from app.rag.prompts import SUMMARY_PROMPT
 from app.rag.text_loaders import TextFileLoader
@@ -109,6 +111,8 @@ class IngestionService:
             sections = await asyncio.to_thread(TextFileLoader(path).load)
         else:
             sections = await self._media_loader.load(path)
+        for section in sections:
+            section.page_content = clean(section.page_content, SENSITIVE)
         chunks = await asyncio.to_thread(self._splitter.split_documents, sections)
         if not chunks:
             raise ContentExtractionError(
@@ -119,8 +123,11 @@ class IngestionService:
         return chunks
 
     async def _summarize(self, chunks: list[Document]) -> str:
-        prompt = SUMMARY_PROMPT.format(material=_sample(chunks, _SUMMARY_INPUT_CHARS))
-        return (await self._summary_model.ainvoke(prompt)).text
+        material = enclose("material", _sample(chunks, _SUMMARY_INPUT_CHARS))
+        reply = await self._summary_model.ainvoke(
+            [SystemMessage(SUMMARY_PROMPT), HumanMessage(material)]
+        )
+        return reply.text
 
 
 def _user_message(exc: Exception) -> str:

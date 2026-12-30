@@ -37,7 +37,13 @@ MODEL_LISTS: dict[str, dict[str, Any]] = {
         "object": "list",
         "data": [
             {"id": model_id, "object": "model", "created": 1, "owned_by": "openai"}
-            for model_id in ("gpt-6.1-terra", "gpt-4o", "text-embedding-3-small", "unheard-of")
+            for model_id in (
+                "gpt-6.1-terra",
+                "gpt-6.1-terra-healthcare",
+                "gpt-4o",
+                "text-embedding-3-small",
+                "unheard-of",
+            )
         ],
     },
     "/anthropic/v1/models": {
@@ -125,13 +131,14 @@ async def test_lists_only_models_that_suit_the_tutor(
 async def _plan(provider: LLMProvider, model_id: str) -> None:
     planner = provider.create(model_id).with_structured_output(TurnPlan, method="json_schema")
     with pytest.raises(Exception, match="stub"):
-        await planner.ainvoke("Hi")
+        await planner.ainvoke("Hi", **provider.user_options("tag"))
 
 
 async def test_openai_request(providers: dict[str, LLMProvider], stub: StubServer) -> None:
     await _plan(providers["openai"], "gpt-6.1-terra")
     [sent] = stub.sent
     assert sent["store"] is False
+    assert sent["safety_identifier"] == "tag"
     assert sent["reasoning"]["effort"] == "none"
     assert sent["text"]["format"]["type"] == "json_schema"
 
@@ -140,6 +147,7 @@ async def test_anthropic_request(providers: dict[str, LLMProvider], stub: StubSe
     await _plan(providers["anthropic"], "claude-opus-5-6")
     [sent] = stub.sent
     assert sent["output_config"]["effort"] == "low"
+    assert sent["metadata"] == {"user_id": "tag"}
     assert sent["output_config"]["format"]["type"] == "json_schema"
     # Current Claude models refuse both of these.
     assert "tool_choice" not in sent

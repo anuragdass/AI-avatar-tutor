@@ -2,6 +2,7 @@ from collections.abc import Mapping, Sequence
 
 from app.core.config import TutorMode
 from app.core.errors import ProviderNotConfiguredError, UnknownProviderError
+from app.guardrails.text import user_tag
 from app.providers.base import SessionProvider
 from app.schemas.sessions import SessionProviderRead, TutorModeRead, TutorSession
 
@@ -32,11 +33,13 @@ class SessionService:
             for mode, providers in self._providers.items()
         ]
 
-    async def create(self, mode: TutorMode, provider_name: str | None) -> TutorSession:
+    async def create(
+        self, user_id: str, mode: TutorMode, provider_name: str | None
+    ) -> TutorSession:
         provider = self._find(mode, provider_name) if provider_name else self._default(mode)
         if provider is None or not provider.is_configured:
             raise ProviderNotConfiguredError(f"This {mode} tutor is not set up on this server.")
-        return TutorSession(mode=mode, connection=await provider.connect())
+        return TutorSession(mode=mode, connection=await provider.connect(user_tag(user_id)))
 
     def _find(self, mode: TutorMode, name: str) -> SessionProvider:
         for provider in self._providers[mode]:

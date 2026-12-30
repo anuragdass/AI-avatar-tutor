@@ -7,12 +7,16 @@ from openai import AsyncOpenAI
 from app.core.config import LLMProviderName
 from app.llm.base import (
     LIST_TIMEOUT_SECONDS,
+    MAX_OUTPUT_TOKENS,
     MAX_RETRIES,
     REQUEST_TIMEOUT_SECONDS,
     ListedModel,
     LLMProvider,
     suits_tutor,
 )
+
+# Tuned for clinical work, and too slow for a live conversation.
+_UNSUITABLE_SUFFIXES = ("-healthcare", "-pro")
 
 
 class OpenAIProvider(LLMProvider):
@@ -31,8 +35,11 @@ class OpenAIProvider(LLMProvider):
         return [
             ListedModel(model_id, profile.get("name", model_id), profile.get("release_date", ""))
             for model_id, profile in profiles.items()
-            if suits_tutor(profile)
+            if suits_tutor(profile) and not model_id.endswith(_UNSUITABLE_SUFFIXES)
         ]
+
+    def user_options(self, user_tag: str) -> dict[str, Any]:
+        return {"safety_identifier": user_tag}
 
     def _build(self, model_id: str, effort: str | None) -> BaseChatModel:
         options: dict[str, Any] = {"reasoning_effort": effort} if effort else {}
@@ -41,6 +48,7 @@ class OpenAIProvider(LLMProvider):
             api_key=self._key,
             base_url=self._base_url,
             use_responses_api=True,
+            max_tokens=MAX_OUTPUT_TOKENS,
             store=False,  # keep webcam frames and file contents out of OpenAI's response store
             timeout=REQUEST_TIMEOUT_SECONDS,
             max_retries=MAX_RETRIES,

@@ -30,13 +30,37 @@ async def test_answers_from_the_files_with_sources(
     client: httpx.AsyncClient, upload: Upload, ai: FakeAI
 ) -> None:
     document = await upload("rocks.txt", b"Volcanoes erupt molten rock")
-    ai.model.plan = TurnPlan(action="answer", search_query="volcanoes erupt")
-    events = await ask(client, user("What do they do?"))
+    ai.model.plan = TurnPlan(action="answer", search_query="")
+    events = await ask(client, user("What do volcanoes erupt?"))
 
     assert [events[0]["type"], events[-1]["type"]] == ["sources", "done"]
     assert events[0]["sources"][0]["document_id"] == document["id"]
     assert spoken_text(events) == "Hello there learner"
-    assert "Volcanoes erupt molten rock" in ai.model.reply_inputs[0][0].text
+    system, material, _ = ai.model.reply_inputs[0]
+    assert "Volcanoes erupt molten rock" in material.text
+    assert "Volcanoes" not in system.text  # a file must not speak with the system's authority
+
+
+async def test_follow_up_searches_for_what_it_refers_to(
+    client: httpx.AsyncClient, upload: Upload, ai: FakeAI
+) -> None:
+    await upload("rocks.txt", b"Volcanoes erupt molten rock")
+    ai.model.plan = TurnPlan(action="answer", search_query="volcanoes erupt")
+    tutor = {"role": "assistant", "content": "Shall we talk about volcanoes?"}
+    events = await ask(client, user("Hi"), tutor, user("Yes, what do they do?"))
+    assert events[0]["type"] == "sources"
+    assert spoken_text(events) == "Hello there learner"
+
+
+async def test_sources_leave_out_weak_matches(
+    client: httpx.AsyncClient, upload: Upload, ai: FakeAI
+) -> None:
+    await upload("rocks.txt", b"Volcanoes erupt molten rock")
+    await upload("glass.txt", b"Molten rock makes windows")
+    ai.model.plan = TurnPlan(action="answer", search_query="")
+    events = await ask(client, user("Volcanoes erupt molten rock?"))
+    assert [source["filename"] for source in events[0]["sources"]] == ["rocks.txt"]
+    assert "makes windows" in ai.model.reply_inputs[0][1].text  # the model still gets it
 
 
 async def test_declines_what_the_files_do_not_cover(
@@ -60,7 +84,7 @@ async def test_opens_the_session_from_summaries(
     ai.model.reply = "All about volcanoes"
     await upload("rocks.txt", b"Volcanoes erupt")
     assert spoken_text(await ask(client)) == "All about volcanoes"
-    assert "All about volcanoes" in ai.model.reply_inputs[0][0].text
+    assert "All about volcanoes" in ai.model.reply_inputs[0][1].text
 
 
 async def test_interruption_reaches_the_model(

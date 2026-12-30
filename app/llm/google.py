@@ -8,6 +8,7 @@ from langchain_google_genai import ChatGoogleGenerativeAI
 from app.core.config import LLMProviderName
 from app.llm.base import (
     LIST_TIMEOUT_SECONDS,
+    MAX_OUTPUT_TOKENS,
     MAX_RETRIES,
     REQUEST_TIMEOUT_SECONDS,
     ListedModel,
@@ -47,6 +48,7 @@ class GoogleProvider(LLMProvider):
             model=model_id,
             api_key=self._key,
             base_url=self._base_url,
+            max_output_tokens=MAX_OUTPUT_TOKENS,
             timeout=REQUEST_TIMEOUT_SECONDS,
             max_retries=MAX_RETRIES,
             **options,

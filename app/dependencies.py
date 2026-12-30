@@ -15,6 +15,7 @@ from app.auth.mailer import Mailer
 from app.auth.repository import AccountRepository
 from app.auth.service import AuthService
 from app.core.config import Settings, TutorMode
+from app.core.usage import UsageLimits
 from app.db.models import User
 from app.db.repository import DocumentRepository
 from app.llm.catalog import ModelCatalog
@@ -39,6 +40,7 @@ class Services:
     ingestion: IngestionService
     chat: ChatService
     sessions: SessionService
+    limits: UsageLimits
 
 
 def _enforce_foreign_keys(connection: Any, _: object) -> None:
@@ -88,11 +90,14 @@ async def run_services(
             chat=ChatService(
                 repository=repository,
                 chunks=chunks,
-                chat_model=catalog.create,
+                catalog=catalog,
+                router_model=settings.router_model,
+                moderate=ai.moderate,
                 top_k=settings.retrieval_top_k,
                 min_score=settings.retrieval_min_score,
                 history_messages=settings.history_messages,
             ),
+            limits=UsageLimits(settings),
             sessions=SessionService(
                 create_session_providers(settings, http),
                 defaults={

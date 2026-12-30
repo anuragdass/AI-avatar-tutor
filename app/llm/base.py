@@ -15,6 +15,7 @@ from app.core.config import LLMProviderName
 REQUEST_TIMEOUT_SECONDS = 60
 LIST_TIMEOUT_SECONDS = 15
 MAX_RETRIES = 2
+MAX_OUTPUT_TOKENS = 8_000  # includes reasoning
 
 # The tutor reads text and camera frames, plans in JSON, and replies in text.
 _REQUIRED_FEATURES = ("text_inputs", "image_inputs", "structured_output", "text_outputs")
@@ -47,6 +48,10 @@ class LLMProvider(ABC):
 
     @abstractmethod
     def _build(self, model_id: str, effort: str | None) -> BaseChatModel: ...
+
+    def user_options(self, user_tag: str) -> dict[str, Any]:
+        """Call options that let the provider trace misuse to one user, without saying who."""
+        return {}
 
     def create(self, model_id: str) -> BaseChatModel:
         if model_id not in self._created:

@@ -57,6 +57,7 @@ class TestCreate:
         assert connection["token"] == "openai-token"
         assert connection["expires_at"] == "2030-01-01T00:00:00Z"
         assert self.requests[0].headers["Authorization"] == "Bearer openai-secret-key"
+        assert len(self.requests[0].headers["OpenAI-Safety-Identifier"]) == 64  # not who it is
         turn_detection = self.sent()["session"]["audio"]["input"]["turn_detection"]
         assert turn_detection["create_response"] is False
 

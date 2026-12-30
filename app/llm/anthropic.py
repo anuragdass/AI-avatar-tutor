@@ -7,13 +7,12 @@ from langchain_core.language_models import BaseChatModel
 from app.core.config import LLMProviderName
 from app.llm.base import (
     LIST_TIMEOUT_SECONDS,
+    MAX_OUTPUT_TOKENS,
     MAX_RETRIES,
     REQUEST_TIMEOUT_SECONDS,
     ListedModel,
     LLMProvider,
 )
-
-_MAX_TOKENS = 16_000  # includes thinking, which current Claude models always do
 
 
 class AnthropicProvider(LLMProvider):
@@ -35,13 +34,17 @@ class AnthropicProvider(LLMProvider):
                 and model.capabilities.structured_outputs.supported
             ]
 
+    def user_options(self, user_tag: str) -> dict[str, Any]:
+        # Not passed as `metadata`, which LangChain takes for its own tracing.
+        return {"extra_body": {"metadata": {"user_id": user_tag}}}
+
     def _build(self, model_id: str, effort: str | None) -> BaseChatModel:
         options: dict[str, Any] = {"reasoning_effort": effort} if effort else {}
         return ChatAnthropic(
             model=model_id,
             api_key=self._key,
             base_url=self._base_url,
-            max_tokens=_MAX_TOKENS,
+            max_tokens=MAX_OUTPUT_TOKENS,
             timeout=REQUEST_TIMEOUT_SECONDS,
             max_retries=MAX_RETRIES,
             **options,

@@ -14,6 +14,9 @@ from app.main import create_app
 from tests.fakes import FakeAI, FakeMailer
 
 ProviderHandler = Callable[[httpx.Request], httpx.Response]
+# Tests must not depend on, or use the keys in, the developer's own .env.
+Settings.model_config["env_file"] = None
+
 PASSWORD = "correct horse battery"
 
 Upload = Callable[..., Awaitable[dict[str, Any]]]
