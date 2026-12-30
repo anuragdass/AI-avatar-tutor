@@ -1,0 +1,11 @@
+import logging
+
+
+def configure_logging(level: str) -> None:
+    logging.basicConfig(
+        level=level,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        force=True,
+    )
+    # These log full request URLs at INFO, which is noise here.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
