@@ -1,0 +1,25 @@
+services:
+  api:
+    build:
+      context: .
+      target: runtime
+    env_file: .env
+    ports:
+      # Reachable from this computer only: there is no login yet.
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    volumes:
+      - tutor-data:/data
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+  test:
+    build:
+      context: .
+      target: dev
+    profiles: [test]
+    volumes:
+      - .:/srv
+
+volumes:
+  tutor-data:
