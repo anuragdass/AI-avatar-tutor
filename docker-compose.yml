@@ -5,7 +5,7 @@ services:
       target: runtime
     env_file: .env
     ports:
-      # Reachable from this computer only: there is no login yet.
+      # Reachable from this computer only: put an HTTPS proxy in front to publish it.
       - "127.0.0.1:${API_PORT:-8000}:8000"
     volumes:
       - tutor-data:/data

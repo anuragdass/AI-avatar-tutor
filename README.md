@@ -40,8 +40,18 @@ Rebuild the `test` image after changing dependencies.
 
 ## Providers
 
-`AUDIO_PROVIDER` and `VIDEO_PROVIDER` choose who hears and speaks in each mode. To add one,
-implement `SessionProvider` (`app/providers/base.py`) and list it in `app/providers/registry.py`.
+Users choose a chat model, and a voice or video provider. Only providers with a key in `.env` are
+available. Voices, avatars and defaults are settings in `app/core/config.py`.
+
+| For | Providers | To add one |
+| --- | --- | --- |
+| Chat model | OpenAI, Anthropic, Google | `LLMProvider` in `app/llm/base.py`, list it in `registry.py` |
+| Voice | OpenAI, ElevenLabs | `SessionProvider` in `app/providers/base.py`, list it in `registry.py` |
+| Video | Anam, LiveAvatar | the same |
+
+The model list comes from each provider and refreshes every hour. It leaves out models that cannot
+see images or return structured JSON, which the tutor needs, and models being retired. For OpenAI
+and Google, a brand-new model appears once the installed LangChain package knows it.
 
 ## Using it from the frontend
 
@@ -54,22 +64,24 @@ token to store. The web app needs these pages, which emails link to:
 
 Then, for a conversation:
 
-1. `GET /api/v1/tutor/modes` lists `audio` and `video` and whether each is available. Use it for the
-   toggle.
-2. `POST /api/v1/tutor/sessions` with `{"mode": "audio"}` or `{"mode": "video"}` returns `provider`
-   and a short-lived `token`. The browser uses the token to connect to that provider directly.
-3. When the user speaks or types, `POST /api/v1/chat/stream` with the conversation so far. Send an
-   empty `messages` list to have the tutor open the session. This is the same in both modes.
+1. `GET /api/v1/models` lists the chat models, and `GET /api/v1/tutor/modes` lists the providers for
+   `audio` and `video`. Use them for the dropdowns and the toggle. A mode whose `default` is null is
+   not available.
+2. `POST /api/v1/tutor/sessions` with `{"mode": "audio", "provider": "elevenlabs"}` returns a
+   `connection` with short-lived tokens. The browser uses them to connect to that provider directly.
+3. When the user speaks or types, `POST /api/v1/chat/stream` with the chosen `model` and the
+   conversation so far. The model can change at any message. Send an empty `messages` list to have
+   the tutor open the session. This is the same in both modes.
 4. The reply is a stream of server-sent events: `sources`, `token`, then `done` or `error`. Speak
    the text through the session. This is a POST, so read it with `fetch`, not `EventSource`.
 5. When the user interrupts, abort the request, which stops the model, and stop the speech. In the
    next request, send the tutor's cut-off message with `"interrupted": true` and only the words
    that were spoken.
-6. To switch mode, end the session and create another. The conversation carries over, because the
+6. To switch mode or provider, end the session and create another. The conversation carries over, because the
    browser sends it with each message.
 
 Give each provider one small adapter with the same interface (connect, on user message, speak,
-stop), chosen by the `provider` field. Then changing provider does not affect the rest of the app.
+stop), chosen by `connection.provider`. Then changing provider does not affect the rest of the app.
 
 Provider keys stay on the server.
 
