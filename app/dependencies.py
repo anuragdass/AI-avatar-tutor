@@ -12,13 +12,14 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.config import Settings
 from app.db.repository import DocumentRepository
+from app.providers.registry import create_providers
 from app.rag.clients import AIClients
 from app.rag.media_loader import MediaLoader
 from app.rag.vector_store import ChunkStore
-from app.services.avatar import AvatarService
 from app.services.chat import ChatService
 from app.services.documents import DocumentService
 from app.services.ingestion import IngestionService
+from app.services.sessions import SessionService
 
 
 @dataclass(frozen=True)
@@ -28,7 +29,7 @@ class Services:
     documents: DocumentService
     ingestion: IngestionService
     chat: ChatService
-    avatar: AvatarService
+    sessions: SessionService
 
 
 @asynccontextmanager
@@ -71,7 +72,7 @@ async def run_services(
                 min_score=settings.retrieval_min_score,
                 history_messages=settings.history_messages,
             ),
-            avatar=AvatarService(settings, http),
+            sessions=SessionService(create_providers(settings, http)),
         )
     finally:
         await ingestion.stop()

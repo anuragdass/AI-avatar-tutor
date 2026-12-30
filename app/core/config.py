@@ -1,5 +1,6 @@
 """Application settings, read from environment variables or a `.env` file."""
 
+from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal, Self
@@ -8,6 +9,11 @@ from pydantic import BaseModel, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ReasoningEffort = Literal["none", "low", "medium", "high"]
+
+
+class TutorMode(StrEnum):
+    AUDIO = "audio"
+    VIDEO = "video"
 
 
 class ChatModelOption(BaseModel):
@@ -37,11 +43,20 @@ class Settings(BaseSettings):
     allowed_hosts: list[str] = ["localhost", "127.0.0.1"]
 
     openai_api_key: SecretStr = Field(min_length=1)
+    openai_base_url: str = "https://api.openai.com/v1"
     chat_models: list[ChatModelOption] = Field(default=DEFAULT_CHAT_MODELS, min_length=1)
     default_chat_model: str = "gpt-6.1-terra"
     ingestion_model: str = "gpt-6.1-terra"
     embedding_model: str = "text-embedding-3-small"
     transcription_model: str = "gpt-transcribe"
+
+    # Who hears and speaks in each mode. See app/providers/registry.py.
+    audio_provider: Literal["openai"] = "openai"
+    video_provider: Literal["anam"] = "anam"
+
+    speech_model: str = "gpt-realtime-2.1-mini"
+    speech_voice: str = "marin"
+    live_transcription_model: str = "gpt-live-transcribe"
 
     anam_api_key: SecretStr | None = None
     anam_base_url: str = "https://api.anam.ai"

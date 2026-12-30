@@ -42,14 +42,14 @@ class UnknownModelError(AppError):
     code = "unknown_model"
 
 
-class AvatarNotConfiguredError(AppError):
+class ProviderNotConfiguredError(AppError):
     status_code = 503
-    code = "avatar_not_configured"
+    code = "provider_not_configured"
 
 
-class AvatarProviderError(AppError):
+class ProviderError(AppError):
     status_code = 502
-    code = "avatar_provider_error"
+    code = "provider_error"
 
 
 class ContentExtractionError(AppError):

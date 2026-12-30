@@ -13,7 +13,7 @@ from app.db.models import Base
 from app.main import create_app
 from tests.fakes import FakeAI
 
-AnamHandler = Callable[[httpx.Request], httpx.Response]
+ProviderHandler = Callable[[httpx.Request], httpx.Response]
 Upload = Callable[..., Awaitable[dict[str, Any]]]
 
 
@@ -30,8 +30,8 @@ def ai() -> FakeAI:
 
 
 @pytest.fixture
-def anam_handler() -> AnamHandler:
-    return lambda _: httpx.Response(200, json={"sessionToken": "token-1"})
+def provider_handler() -> ProviderHandler:
+    return lambda _: httpx.Response(200, json={})
 
 
 @pytest.fixture
@@ -42,8 +42,10 @@ def database(settings: Settings) -> None:
 
 
 @pytest.fixture
-def app(settings: Settings, ai: FakeAI, anam_handler: AnamHandler, database: None) -> FastAPI:
-    http = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: anam_handler(r)))
+def app(
+    settings: Settings, ai: FakeAI, provider_handler: ProviderHandler, database: None
+) -> FastAPI:
+    http = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: provider_handler(r)))
     return create_app(settings, ai.clients(), http)
 
 
