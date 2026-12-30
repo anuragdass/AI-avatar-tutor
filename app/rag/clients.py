@@ -2,7 +2,7 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
 
 from langchain_core.embeddings import Embeddings
 from langchain_openai import OpenAIEmbeddings
@@ -39,12 +39,18 @@ def create_ai_clients(settings: Settings) -> AIClients:
         )
         return result.text
 
+    credentials: dict[str, Any] = {
+        "openai_api_key": settings.openai_api_key,
+        "openai_api_base": settings.openai_base_url,
+    }
     return AIClients(
         llm_providers=create_llm_providers(settings),
         embeddings=OpenAIEmbeddings(
             model=settings.embedding_model,
-            openai_api_key=settings.openai_api_key,
-            openai_api_base=settings.openai_base_url,
+            **credentials,
+            # Our texts are always short enough. Checking would download a tokenizer first, which
+            # delays the first answer by seconds.
+            check_embedding_ctx_length=False,
         ),
         transcribe=transcribe,
         moderate=create_moderator(client, settings.moderation_model),
