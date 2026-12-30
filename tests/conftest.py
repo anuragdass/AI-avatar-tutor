@@ -11,16 +11,23 @@ from sqlalchemy import create_engine
 from app.core.config import Settings
 from app.db.models import Base
 from app.main import create_app
-from tests.fakes import FakeAI
+from tests.fakes import FakeAI, FakeMailer
 
 ProviderHandler = Callable[[httpx.Request], httpx.Response]
+PASSWORD = "correct horse battery"
+
 Upload = Callable[..., Awaitable[dict[str, Any]]]
 
 
 @pytest.fixture
 def settings(tmp_path: Path) -> Settings:
     return Settings.model_validate(
-        {"openai_api_key": "test", "anam_api_key": "anam-test", "data_dir": tmp_path}
+        {
+            "debug": True,
+            "openai_api_key": "test",
+            "anam_api_key": "anam-test",
+            "data_dir": tmp_path,
+        }
     )
 
 
@@ -43,18 +50,41 @@ def database(settings: Settings) -> None:
 
 @pytest.fixture
 def app(
-    settings: Settings, ai: FakeAI, provider_handler: ProviderHandler, database: None
+    settings: Settings,
+    ai: FakeAI,
+    provider_handler: ProviderHandler,
+    database: None,
+    mailer: FakeMailer,
 ) -> FastAPI:
     http = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: provider_handler(r)))
-    return create_app(settings, ai.clients(), http)
+    return create_app(settings, ai.clients(), http, mailer)
 
 
 @pytest.fixture
-async def client(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
+def mailer() -> FakeMailer:
+    return FakeMailer()
+
+
+async def sign_up(client: httpx.AsyncClient, email: str = "ada@example.com") -> None:
+    """Create an account and sign in. Only for debug mode, which needs no verification."""
+    account = {"email": email, "password": PASSWORD}
+    assert (await client.post("/api/v1/auth/register", json=account)).status_code == 202
+    assert (await client.post("/api/v1/auth/login", json=account)).status_code == 200
+
+
+@pytest.fixture
+async def client(anonymous: httpx.AsyncClient) -> httpx.AsyncClient:
+    """Signed in."""
+    await sign_up(anonymous)
+    return anonymous
+
+
+@pytest.fixture
+async def anonymous(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
     transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
     async with (
         app.router.lifespan_context(app),
-        httpx.AsyncClient(transport=transport, base_url="http://localhost") as client,
+        httpx.AsyncClient(transport=transport, base_url="https://localhost") as client,
     ):
         yield client
 

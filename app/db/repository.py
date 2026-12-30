@@ -22,20 +22,36 @@ class DocumentRepository:
             session.add(record)
         return record
 
-    async def get(self, document_id: str) -> DocumentRecord | None:
+    async def get_owned(self, document_id: str, user_id: str) -> DocumentRecord | None:
+        async with self._sessions() as session:
+            record: DocumentRecord | None = await session.scalar(
+                select(DocumentRecord).where(
+                    DocumentRecord.id == document_id, DocumentRecord.user_id == user_id
+                )
+            )
+            return record
+
+    async def list_owned(
+        self, user_id: str, status: DocumentStatus | None = None
+    ) -> Sequence[DocumentRecord]:
+        query = select(DocumentRecord).where(DocumentRecord.user_id == user_id)
+        if status:
+            query = query.where(DocumentRecord.status == status)
+        async with self._sessions() as session:
+            return (await session.scalars(query.order_by(DocumentRecord.created_at))).all()
+
+    async def get_for_processing(self, document_id: str) -> DocumentRecord | None:
+        """Any owner's document. Only for background processing."""
         async with self._sessions() as session:
             return await session.get(DocumentRecord, document_id)
 
-    async def list_all(self) -> Sequence[DocumentRecord]:
-        async with self._sessions() as session:
-            query = select(DocumentRecord).order_by(DocumentRecord.created_at)
-            return (await session.scalars(query)).all()
-
-    async def list_by_status(self, *statuses: DocumentStatus) -> Sequence[DocumentRecord]:
+    async def list_unfinished(self) -> Sequence[DocumentRecord]:
+        """Every owner's documents. Only for background processing."""
+        unfinished = (DocumentStatus.PENDING, DocumentStatus.PROCESSING)
         async with self._sessions() as session:
             query = (
                 select(DocumentRecord)
-                .where(DocumentRecord.status.in_(statuses))
+                .where(DocumentRecord.status.in_(unfinished))
                 .order_by(DocumentRecord.created_at)
             )
             return (await session.scalars(query)).all()

@@ -9,7 +9,7 @@ from fastapi import FastAPI
 
 from app.rag import prompts
 from app.services.chat import TurnPlan
-from tests.conftest import Upload, parse_events, spoken_text
+from tests.conftest import Upload, parse_events, sign_up, spoken_text
 from tests.fakes import FakeAI
 
 URL = "/api/v1/chat/stream"
@@ -133,6 +133,7 @@ async def test_disconnecting_stops_the_model(app: FastAPI, ai: FakeAI) -> None:
         await asyncio.sleep(0.01)
     port = server.servers[0].sockets[0].getsockname()[1]
     async with httpx.AsyncClient(base_url=f"http://localhost:{port}") as client:
+        await sign_up(client)
         files = {"file": ("rocks.txt", b"Volcanoes erupt")}
         await client.post("/api/v1/documents", files=files)
         await app.state.services.ingestion.wait_until_idle()

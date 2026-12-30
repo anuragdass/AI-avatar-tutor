@@ -58,18 +58,22 @@ class ChatService:
         self._min_score = min_score
         self._history_messages = history_messages
 
-    async def stream(self, request: ChatRequest, model_id: str) -> AsyncGenerator[ChatEvent]:
+    async def stream(
+        self, user_id: str, request: ChatRequest, model_id: str
+    ) -> AsyncGenerator[ChatEvent]:
         """Yield the reply. Closing the iterator cancels the model call."""
         try:
-            async for event in self._reply(request, self._chat_model(model_id)):
+            async for event in self._reply(user_id, request, self._chat_model(model_id)):
                 yield event
             yield DoneEvent()
         except Exception:
             logger.exception("Chat turn failed")
             yield ErrorEvent(code="chat_failed", message="I had trouble answering. Try again.")
 
-    async def _reply(self, request: ChatRequest, model: BaseChatModel) -> AsyncIterator[ChatEvent]:
-        documents = await self._repository.list_by_status(DocumentStatus.READY)
+    async def _reply(
+        self, user_id: str, request: ChatRequest, model: BaseChatModel
+    ) -> AsyncIterator[ChatEvent]:
+        documents = await self._repository.list_owned(user_id, DocumentStatus.READY)
         if not documents:
             yield TokenEvent(text=prompts.NO_DOCUMENTS_REPLY)
             return

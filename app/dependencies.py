@@ -3,14 +3,19 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import Annotated
+from typing import Annotated, Any
 
 import httpx
 from fastapi import Depends, Request
 from langchain_text_splitters import RecursiveCharacterTextSplitter
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from app.auth.mailer import Mailer
+from app.auth.repository import AccountRepository
+from app.auth.service import AuthService
 from app.core.config import Settings
+from app.db.models import User
 from app.db.repository import DocumentRepository
 from app.providers.registry import create_providers
 from app.rag.clients import AIClients
@@ -25,6 +30,8 @@ from app.services.sessions import SessionService
 @dataclass(frozen=True)
 class Services:
     settings: Settings
+    auth: AuthService
+    mailer: Mailer
     repository: DocumentRepository
     documents: DocumentService
     ingestion: IngestionService
@@ -32,13 +39,20 @@ class Services:
     sessions: SessionService
 
 
+def _enforce_foreign_keys(connection: Any, _: object) -> None:
+    """SQLite ignores foreign keys unless each connection asks for them."""
+    connection.execute("PRAGMA foreign_keys=ON")
+
+
 @asynccontextmanager
 async def run_services(
-    settings: Settings, ai: AIClients, http: httpx.AsyncClient
+    settings: Settings, ai: AIClients, http: httpx.AsyncClient, mailer: Mailer
 ) -> AsyncIterator[Services]:
     settings.uploads_dir.mkdir(parents=True, exist_ok=True)
     engine = create_async_engine(settings.database_url)
-    repository = DocumentRepository(async_sessionmaker(engine, expire_on_commit=False))
+    event.listen(engine.sync_engine, "connect", _enforce_foreign_keys)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    repository = DocumentRepository(sessions)
     chunks = ChunkStore(settings.vectors_dir, ai.embeddings, settings.embedding_model)
     ingestion_model = ai.chat_model(settings.ingestion_model)
     ingestion = IngestionService(
@@ -56,6 +70,8 @@ async def run_services(
         await ingestion.start()
         yield Services(
             settings=settings,
+            auth=AuthService(settings, AccountRepository(sessions), mailer),
+            mailer=mailer,
             repository=repository,
             documents=DocumentService(
                 repository=repository,
@@ -85,3 +101,12 @@ def get_services(request: Request) -> Services:
 
 
 ServicesDep = Annotated[Services, Depends(get_services)]
+
+
+def get_current_user(request: Request) -> User:
+    """The user AuthMiddleware signed in. Fails on paths the middleware leaves public."""
+    user: User = request.state.user
+    return user
+
+
+CurrentUser = Annotated[User, Depends(get_current_user)]

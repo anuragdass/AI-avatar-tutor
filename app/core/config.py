@@ -4,6 +4,7 @@ from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal, Self
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -37,10 +38,21 @@ DEFAULT_CHAT_MODELS = [
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
+    # Off by default, so a missing setting is safe. On: no email verification, emails go to the
+    # log, cookies work without HTTPS, and /docs is available.
+    debug: bool = False
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     data_dir: Path = Path("data")
-    cors_origins: list[str] = ["http://localhost:5173"]
+    # Where the web app runs: the only site that may call the API, and the target of email links.
+    frontend_url: str = "http://localhost:5173"
     allowed_hosts: list[str] = ["localhost", "127.0.0.1"]
+
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_username: str | None = None
+    smtp_password: SecretStr | None = None
+    smtp_from: str | None = None
+    smtp_security: Literal["starttls", "tls", "none"] = "starttls"
 
     openai_api_key: SecretStr = Field(min_length=1)
     openai_base_url: str = "https://api.openai.com/v1"
@@ -79,7 +91,28 @@ class Settings(BaseSettings):
             raise ValueError("DEFAULT_CHAT_MODEL must be one of CHAT_MODELS")
         if self.chunk_overlap >= self.chunk_size:
             raise ValueError("CHUNK_OVERLAP must be smaller than CHUNK_SIZE")
+        if self.smtp_host and not self.smtp_from:
+            raise ValueError("SMTP_FROM is required with SMTP_HOST")
+        if not self.debug:
+            if not self.smtp_host:
+                raise ValueError("SMTP_HOST is required unless DEBUG=true")
+            if not self.frontend_url.startswith("https://"):
+                raise ValueError("FRONTEND_URL must use https unless DEBUG=true")
         return self
+
+    @property
+    def require_email_verification(self) -> bool:
+        return not self.debug
+
+    @property
+    def session_cookie_name(self) -> str:
+        # Browsers accept a __Host- cookie only over HTTPS and only from this exact host.
+        return "session" if self.debug else "__Host-session"
+
+    @property
+    def frontend_origin(self) -> str:
+        parts = urlsplit(self.frontend_url)
+        return f"{parts.scheme}://{parts.netloc}"
 
     @property
     def max_upload_bytes(self) -> int:

@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 
 from app.core.errors import UnknownModelError
-from app.dependencies import ServicesDep
+from app.dependencies import CurrentUser, ServicesDep
 from app.schemas.chat import ChatRequest
 
 router = APIRouter(prefix="/chat", tags=["chat"])
@@ -23,6 +23,7 @@ def resolve_model(request: ChatRequest, services: ServicesDep) -> str:
 @router.post("/stream", response_class=EventSourceResponse)
 async def stream_chat(
     request: ChatRequest,
+    user: CurrentUser,
     model_id: Annotated[str, Depends(resolve_model)],
     services: ServicesDep,
 ) -> AsyncIterable[ServerSentEvent]:
@@ -30,6 +31,6 @@ async def stream_chat(
 
     Events: `sources` (at most once, first), `token` (many), then `done` or `error`.
     """
-    async with aclosing(services.chat.stream(request, model_id)) as events:
+    async with aclosing(services.chat.stream(user.id, request, model_id)) as events:
         async for event in events:
             yield ServerSentEvent(event=event.type, data=event)

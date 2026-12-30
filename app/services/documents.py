@@ -35,7 +35,7 @@ class DocumentService:
         self._ingestion = ingestion
         self._uploads_dir = uploads_dir
 
-    async def upload(self, file: UploadFile) -> DocumentRecord:
+    async def upload(self, user_id: str, file: UploadFile) -> DocumentRecord:
         filename = _display_name(file.filename or "")
         extension = file_extension(filename)
         kind = EXTENSION_KINDS.get(extension)
@@ -52,7 +52,11 @@ class DocumentService:
             await asyncio.to_thread(self._save, file, path)
             record = await self._repository.add(
                 DocumentRecord(
-                    filename=filename, stored_name=stored_name, kind=kind, size_bytes=file.size
+                    user_id=user_id,
+                    filename=filename,
+                    stored_name=stored_name,
+                    kind=kind,
+                    size_bytes=file.size,
                 )
             )
         except BaseException:
@@ -66,17 +70,17 @@ class DocumentService:
         with path.open("xb") as target:
             shutil.copyfileobj(file.file, target)
 
-    async def list_all(self) -> Sequence[DocumentRecord]:
-        return await self._repository.list_all()
+    async def list_all(self, user_id: str) -> Sequence[DocumentRecord]:
+        return await self._repository.list_owned(user_id)
 
-    async def get(self, document_id: str) -> DocumentRecord:
-        record = await self._repository.get(document_id)
+    async def get(self, user_id: str, document_id: str) -> DocumentRecord:
+        record = await self._repository.get_owned(document_id, user_id)
         if record is None:
             raise DocumentNotFoundError("The document does not exist.")
         return record
 
-    async def delete(self, document_id: str) -> None:
-        record = await self.get(document_id)
+    async def delete(self, user_id: str, document_id: str) -> None:
+        record = await self.get(user_id, document_id)
         # The record goes first: a running worker checks it before keeping chunks.
         await self._repository.delete(document_id)
         await self._chunks.delete(document_id)

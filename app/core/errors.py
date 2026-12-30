@@ -20,6 +20,46 @@ class AppError(Exception):
     def __init__(self, message: str) -> None:
         super().__init__(message)
         self.message = message
+        self.headers: dict[str, str] = {}
+
+
+class NotAuthenticatedError(AppError):
+    status_code = 401
+    code = "not_authenticated"
+
+
+class InvalidCredentialsError(AppError):
+    status_code = 401
+    code = "invalid_credentials"
+
+
+class EmailNotVerifiedError(AppError):
+    status_code = 403
+    code = "email_not_verified"
+
+
+class UntrustedOriginError(AppError):
+    status_code = 403
+    code = "untrusted_origin"
+
+
+class InvalidTokenError(AppError):
+    status_code = 400
+    code = "invalid_token"
+
+
+class WeakPasswordError(AppError):
+    status_code = 422
+    code = "weak_password"
+
+
+class RateLimitedError(AppError):
+    status_code = 429
+    code = "rate_limited"
+
+    def __init__(self, retry_after: int) -> None:
+        super().__init__("Too many attempts. Please wait and try again.")
+        self.headers = {"Retry-After": str(retry_after)}
 
 
 class DocumentNotFoundError(AppError):
@@ -66,10 +106,16 @@ def _response(status: int, code: str, message: str, details: object = None) -> J
     return JSONResponse({"error": error}, status_code=status)
 
 
+def error_response(exc: AppError) -> JSONResponse:
+    response = _response(exc.status_code, exc.code, exc.message)
+    response.headers.update(exc.headers)
+    return response
+
+
 def register_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppError)
     async def handle_app_error(_: Request, exc: AppError) -> JSONResponse:
-        return _response(exc.status_code, exc.code, exc.message)
+        return error_response(exc)
 
     @app.exception_handler(HTTPException)
     async def handle_http_error(_: Request, exc: HTTPException) -> JSONResponse:

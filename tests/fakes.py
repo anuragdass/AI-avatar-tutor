@@ -14,6 +14,7 @@ from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResu
 from langchain_core.runnables import Runnable, RunnableLambda
 from pydantic import Field
 
+from app.auth.mailer import Email
 from app.rag.clients import AIClients
 from app.services.chat import TurnPlan
 
@@ -93,3 +94,14 @@ class FakeAI:
             return self.transcript
 
         return AIClients(chat_model, WordEmbeddings(), transcribe)
+
+
+class FakeMailer:
+    def __init__(self) -> None:
+        self.sent: list[Email] = []
+
+    async def send(self, email: Email) -> None:
+        self.sent.append(email)
+
+    def last_token(self) -> str:
+        return self.sent[-1].body.split("#token=")[1].split()[0]

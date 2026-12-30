@@ -4,6 +4,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
+from app.auth.repository import AccountRepository
 from app.core.config import Settings
 from app.db.models import DocumentKind, DocumentRecord
 from app.main import create_app
@@ -72,9 +73,14 @@ async def test_unfinished_file_resumes_after_restart(
     (settings.uploads_dir / "stored.txt").write_text("Volcanoes erupt")
     app = create_app(settings, ai.clients())
     async with app.router.lifespan_context(app):
+        user = await AccountRepository(app.state.services.repository._sessions).add_user(
+            "a@b.co", "x"
+        )
+        assert user
         await app.state.services.repository.add(
             DocumentRecord(
                 id="1",
+                user_id=user.id,
                 filename="a.txt",
                 stored_name="stored.txt",
                 kind=DocumentKind.TEXT,
@@ -84,7 +90,7 @@ async def test_unfinished_file_resumes_after_restart(
         )
     async with app.router.lifespan_context(app):
         await app.state.services.ingestion.wait_until_idle()
-        assert (await app.state.services.documents.get("1")).status == "ready"
+        assert (await app.state.services.repository.get_for_processing("1")).status == "ready"
 
 
 async def test_audio_is_transcribed(upload: Upload, ai: FakeAI, tmp_path: Path) -> None:

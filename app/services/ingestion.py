@@ -52,10 +52,7 @@ class IngestionService:
 
     async def start(self) -> None:
         """Start the workers and pick up files left over from a previous run."""
-        unfinished = await self._repository.list_by_status(
-            DocumentStatus.PENDING, DocumentStatus.PROCESSING
-        )
-        for record in unfinished:
+        for record in await self._repository.list_unfinished():
             self.enqueue(record.id)
         self._workers = [asyncio.create_task(self._work()) for _ in range(self._worker_count)]
 
@@ -81,7 +78,7 @@ class IngestionService:
                 self._queue.task_done()
 
     async def _process(self, document_id: str) -> None:
-        record = await self._repository.get(document_id)
+        record = await self._repository.get_for_processing(document_id)
         if record is None:
             return
         await self._repository.update(document_id, status=DocumentStatus.PROCESSING)
