@@ -1,4 +1,5 @@
 import re
+from collections.abc import AsyncGenerator
 from typing import Any
 
 import httpx
@@ -47,7 +48,7 @@ class TestAccess:
     ) -> None:
         read = 0
 
-        async def body() -> Any:
+        async def body() -> AsyncGenerator[bytes]:
             nonlocal read
             read += 1
             yield b"x"

@@ -8,6 +8,8 @@ from docx.table import Table
 from langchain_core.document_loaders import BaseLoader
 from langchain_core.documents import Document
 from pptx import Presentation
+from pptx.shapes.autoshape import Shape
+from pptx.shapes.graphfrm import GraphicFrame
 from pypdf import PdfReader
 
 from app.core.errors import ContentExtractionError
@@ -35,9 +37,9 @@ def _read_pptx(path: Path) -> Iterator[Section]:
     for number, slide in enumerate(Presentation(str(path)).slides, start=1):
         parts: list[str] = []
         for shape in slide.shapes:
-            if shape.has_text_frame:
+            if isinstance(shape, Shape):
                 parts.append(shape.text_frame.text)
-            elif shape.has_table:
+            elif isinstance(shape, GraphicFrame) and shape.has_table:
                 table = shape.table
                 parts.extend(" | ".join(cell.text for cell in row.cells) for row in table.rows)
         if slide.has_notes_slide and (notes := slide.notes_slide.notes_text_frame):

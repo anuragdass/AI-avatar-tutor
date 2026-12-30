@@ -32,10 +32,12 @@ def test_docx_reads_paragraphs_and_tables_in_order(tmp_path: Path) -> None:
 def test_pptx_reads_text_tables_and_notes(tmp_path: Path) -> None:
     deck = Presentation()
     slide = deck.slides.add_slide(deck.slide_layouts[5])
-    slide.shapes.title.text = "Title"
+    title, notes = slide.shapes.title, slide.notes_slide.notes_text_frame
+    assert title
+    assert notes
+    title.text, notes.text = "Title", "Note"
     inch = Inches(1)
     slide.shapes.add_table(1, 1, inch, inch, inch, inch).table.cell(0, 0).text = "Cell"
-    slide.notes_slide.notes_text_frame.text = "Note"
     path = tmp_path / "a.pptx"
     deck.save(str(path))
     document = TextFileLoader(path).load()[0]

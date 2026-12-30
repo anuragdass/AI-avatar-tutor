@@ -72,13 +72,12 @@ class StubServer(ThreadingHTTPServer):
 
 
 class _Handler(BaseHTTPRequestHandler):
-    server: StubServer
-
     def do_GET(self) -> None:
         self._reply(200, MODEL_LISTS[self.path.split("?")[0]])
 
     def do_POST(self) -> None:
         body = self.rfile.read(int(self.headers["Content-Length"]))
+        assert isinstance(self.server, StubServer)
         self.server.sent.append(json.loads(body))
         self._reply(400, {"error": {"message": "stub", "type": "invalid_request_error"}})
 
@@ -90,7 +89,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(content)
 
-    def log_message(self, *_: Any) -> None:
+    def log_message(self, format: str, *args: Any) -> None:
         pass
 
 

@@ -42,13 +42,14 @@ class OpenAIProvider(LLMProvider):
         return {"safety_identifier": user_tag}
 
     def _build(self, model_id: str, effort: str | None) -> BaseChatModel:
-        options: dict[str, Any] = {"reasoning_effort": effort} if effort else {}
+        options: dict[str, Any] = {"max_tokens": MAX_OUTPUT_TOKENS}
+        if effort:
+            options["reasoning_effort"] = effort
         return ChatOpenAI(
             model=model_id,
             api_key=self._key,
             base_url=self._base_url,
             use_responses_api=True,
-            max_tokens=MAX_OUTPUT_TOKENS,
             store=False,  # keep webcam frames and file contents out of OpenAI's response store
             timeout=REQUEST_TIMEOUT_SECONDS,
             max_retries=MAX_RETRIES,

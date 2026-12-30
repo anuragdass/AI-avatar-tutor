@@ -39,12 +39,12 @@ class AnthropicProvider(LLMProvider):
         return {"extra_body": {"metadata": {"user_id": user_tag}}}
 
     def _build(self, model_id: str, effort: str | None) -> BaseChatModel:
-        options: dict[str, Any] = {"reasoning_effort": effort} if effort else {}
+        options: dict[str, Any] = {"model": model_id, "max_tokens": MAX_OUTPUT_TOKENS}
+        if effort:
+            options["reasoning_effort"] = effort
         return ChatAnthropic(
-            model=model_id,
             api_key=self._key,
             base_url=self._base_url,
-            max_tokens=MAX_OUTPUT_TOKENS,
             timeout=REQUEST_TIMEOUT_SECONDS,
             max_retries=MAX_RETRIES,
             **options,
