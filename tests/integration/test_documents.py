@@ -216,8 +216,20 @@ async def test_playlist_posing_as_audio_is_refused(upload: Upload, ai: FakeAI) -
 class TestSmallLimit:
     @pytest.fixture
     def settings(self, settings: Settings) -> Settings:
-        return settings.model_copy(update={"max_upload_mb": 1})
+        return settings.model_copy(update={"max_upload_mb": 1, "max_storage_mb_per_user": 1})
 
     async def test_large_upload_is_rejected(self, client: httpx.AsyncClient, space: str) -> None:
         response = await client.post(upload_url(space), files={"file": ("a.txt", b"x" * 1_100_000)})
         assert response.status_code == 413
+
+    async def test_full_storage(
+        self, client: httpx.AsyncClient, space: str, settings: Settings
+    ) -> None:
+        async def upload() -> httpx.Response:
+            files = {"file": ("a.txt", b"rock " * 120_000)}
+            return await client.post(upload_url(space), files=files)
+
+        # At the same time, so that neither may miss the other.
+        responses = await asyncio.gather(upload(), upload())
+        assert sorted(response.status_code for response in responses) == [202, 413]
+        assert len(list(settings.uploads_dir.iterdir())) == 1

@@ -11,6 +11,7 @@ from app.core.errors import (
     DocumentNotFoundError,
     EmptyFileError,
     SpaceNotFoundError,
+    StorageFullError,
     UnsupportedFileError,
 )
 from app.db.documents import DocumentRepository
@@ -34,10 +35,12 @@ class DocumentService:
         repository: DocumentRepository,
         jobs: JobQueue,
         uploads_dir: Path,
+        max_bytes_per_user: int,
     ) -> None:
         self._repository = repository
         self._jobs = jobs
         self._uploads_dir = uploads_dir
+        self._max_bytes_per_user = max_bytes_per_user
 
     async def upload(self, space: Space, file: UploadFile) -> DocumentRecord:
         filename = _display_name(file.filename or "")
@@ -61,8 +64,12 @@ class DocumentService:
                     stored_name=stored_name,
                     kind=kind,
                     size_bytes=file.size,
-                )
+                ),
+                user_id=space.user_id,
+                max_bytes=self._max_bytes_per_user,
             )
+            if record is None:
+                raise StorageFullError("Your storage is full. Delete some files first.")
         except BaseException as exc:
             path.unlink(missing_ok=True)
             if isinstance(exc, IntegrityError):

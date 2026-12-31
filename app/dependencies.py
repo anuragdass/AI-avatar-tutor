@@ -105,6 +105,7 @@ async def run_services(settings: Settings, external: External) -> AsyncGenerator
             repository=document_repository,
             jobs=external.jobs,
             uploads_dir=settings.uploads_dir,
+            max_bytes_per_user=settings.max_storage_bytes_per_user,
         )
         yield Services(
             settings=settings,

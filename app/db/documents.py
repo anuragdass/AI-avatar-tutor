@@ -3,10 +3,10 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, and_, delete, or_, select, update
+from sqlalchemy import ColumnElement, and_, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.db.models import DocumentRecord, DocumentStatus, Space, utc_now
+from app.db.models import DocumentRecord, DocumentStatus, Space, User, utc_now
 
 
 class DocumentRepository:
@@ -15,8 +15,20 @@ class DocumentRepository:
     def __init__(self, sessions: async_sessionmaker[AsyncSession]) -> None:
         self._sessions = sessions
 
-    async def add(self, record: DocumentRecord) -> DocumentRecord:
+    async def add(
+        self, record: DocumentRecord, *, user_id: UUID, max_bytes: int
+    ) -> DocumentRecord | None:
+        """Return None when the user's files would take up more than `max_bytes`."""
         async with self._sessions.begin() as session:
+            # The lock makes uploads count one by one, so together they cannot pass the limit.
+            await session.scalar(select(User.id).where(User.id == user_id).with_for_update())
+            used = await session.scalar(
+                select(func.sum(DocumentRecord.size_bytes))
+                .join(Space)
+                .where(Space.user_id == user_id)
+            )
+            if (used or 0) + record.size_bytes > max_bytes:
+                return None
             session.add(record)
         return record
 

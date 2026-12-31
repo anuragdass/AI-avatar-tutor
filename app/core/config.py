@@ -101,6 +101,7 @@ class Settings(BaseSettings):
     tutor_connections_per_hour: int = Field(default=30, gt=0)
 
     max_upload_mb: int = Field(default=500, gt=0)
+    max_storage_mb_per_user: int = Field(default=5_000, gt=0)
     chunk_size: int = Field(default=1000, gt=0)
     chunk_overlap: int = Field(default=150, ge=0)
     retrieval_top_k: int = Field(default=6, gt=0)
@@ -156,6 +157,10 @@ class Settings(BaseSettings):
     @property
     def max_upload_bytes(self) -> int:
         return self.max_upload_mb * 1024 * 1024
+
+    @property
+    def max_storage_bytes_per_user(self) -> int:
+        return self.max_storage_mb_per_user * 1024 * 1024
 
     @property
     def uploads_dir(self) -> Path:

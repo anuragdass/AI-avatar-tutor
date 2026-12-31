@@ -102,6 +102,11 @@ class UnsupportedFileError(AppError):
     code = "unsupported_file_type"
 
 
+class StorageFullError(AppError):
+    status_code = 413
+    code = "storage_full"
+
+
 class EmptyFileError(AppError):
     status_code = 422
     code = "empty_file"
