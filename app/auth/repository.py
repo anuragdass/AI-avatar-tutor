@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from datetime import datetime
 from uuid import UUID
 
@@ -6,7 +7,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.db.models import (
+    DocumentRecord,
     EmailToken,
+    Space,
     TokenPurpose,
     User,
     UserSession,
@@ -40,6 +43,18 @@ class AccountRepository:
             await session.execute(
                 update(User).where(User.id == user_id).values(password_hash=password_hash)
             )
+
+    async def delete_user(self, user_id: UUID) -> Sequence[str]:
+        """Delete the account and everything in it. Return the names of its files on disk."""
+        async with self._sessions.begin() as session:
+            await session.scalar(select(User.id).where(User.id == user_id).with_for_update())
+            stored_names = (
+                await session.scalars(
+                    select(DocumentRecord.stored_name).join(Space).where(Space.user_id == user_id)
+                )
+            ).all()
+            await session.execute(delete(User).where(User.id == user_id))
+            return stored_names
 
     async def add_session(self, token_hash: str, user_id: UUID, expires_at: datetime) -> None:
         async with self._sessions.begin() as session:

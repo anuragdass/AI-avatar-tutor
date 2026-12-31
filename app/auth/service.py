@@ -3,6 +3,7 @@
 Nothing here reveals whether an address has an account, except to someone who knows its password.
 """
 
+from collections.abc import Sequence
 from datetime import timedelta
 
 from app.auth.emails import AccountEmail
@@ -14,6 +15,7 @@ from app.core.errors import (
     InvalidCredentialsError,
     InvalidTokenError,
     WeakPasswordError,
+    WrongPasswordError,
 )
 from app.core.rate_limit import RateLimiter
 from app.db.models import User, utc_now
@@ -88,6 +90,17 @@ class AuthService:
         token = new_token()
         await self._accounts.add_session(hash_token(token), user.id, utc_now() + SESSION_LIFETIME)
         return user, token
+
+    async def delete_account(self, user: User, password: str) -> Sequence[str]:
+        """Return the names of the account's files, for the caller to remove from disk.
+
+        Asks for the password, so an unlocked computer is not enough to lose everything.
+        """
+        self._logins_by_address.hit(user.email)
+        valid, _ = await self._passwords.verify(password, user.password_hash)
+        if not valid:
+            raise WrongPasswordError("The password is not correct.")
+        return await self._accounts.delete_user(user.id)
 
     async def log_out(self, token: str) -> None:
         await self._accounts.delete_session(hash_token(token))

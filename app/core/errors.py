@@ -33,6 +33,13 @@ class InvalidCredentialsError(AppError):
     code = "invalid_credentials"
 
 
+class WrongPasswordError(AppError):
+    """Not a 401: the user is signed in, and the web app would send them to sign in again."""
+
+    status_code = 403
+    code = "wrong_password"
+
+
 class EmailNotVerifiedError(AppError):
     status_code = 403
     code = "email_not_verified"

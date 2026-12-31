@@ -9,7 +9,7 @@ from sqlalchemy import Engine, text
 
 from app.auth.middleware import PUBLIC_PATHS
 from app.core.config import Settings
-from tests.conftest import PASSWORD
+from tests.conftest import PASSWORD, Upload, ask, count_rows, sign_up
 from tests.fakes import FakeMailer
 
 AUTH = "/api/v1/auth"
@@ -116,6 +116,30 @@ class TestSignIn:
         assert "$argon2id$" in stored
         assert PASSWORD not in stored
         assert client.cookies["session"] not in stored
+
+
+class TestDeletingAnAccount:
+    async def test_removes_everything(
+        self,
+        client: httpx.AsyncClient,
+        session: str,
+        upload: Upload,
+        settings: Settings,
+        database: Engine,
+    ) -> None:
+        await upload("rocks.txt", b"Volcanoes erupt")
+        await ask(client, session, "Hi")
+        assert (await post(client, "delete-account", password=PASSWORD)).status_code == 204
+        assert "session" not in client.cookies
+        tables = ("users", "user_sessions", "spaces", "documents", "document_chunks", "messages")
+        assert [count_rows(database, table) for table in tables] == [0] * len(tables)
+        assert list(settings.uploads_dir.iterdir()) == []
+        assert (await post(client, "login", **ACCOUNT)).status_code == 401
+        await sign_up(client)  # the address is free again
+
+    async def test_needs_the_password(self, client: httpx.AsyncClient) -> None:
+        assert code(await post(client, "delete-account", password="guess")) == "wrong_password"
+        assert (await client.get(f"{AUTH}/me")).status_code == 200
 
 
 class TestProduction:
