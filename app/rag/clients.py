@@ -18,6 +18,9 @@ from app.rag.tinyasr import TinyASR
 
 logger = logging.getLogger(__name__)
 
+_EMBEDDING_CONTEXT_TOKENS = 4096
+_KEEP_LOADED_SECONDS = 30 * 60
+
 
 class Transcriber(Protocol):
     async def __call__(self, audio_mp3: bytes) -> str: ...
@@ -44,7 +47,13 @@ def _create_embeddings(settings: Settings) -> Embeddings:
     provider, _, model = settings.embedding_model.partition(":")
     if provider == LLMProviderName.OLLAMA:
         return OllamaEmbeddings(
-            model=model, base_url=settings.ollama_base_url, dimensions=EMBEDDING_DIMENSIONS
+            model=model,
+            base_url=settings.ollama_base_url,
+            dimensions=EMBEDDING_DIMENSIONS,
+            # Enough for one chunk. The default reserves so much memory that the chat model no
+            # longer fits beside it, and then every question loads both models again.
+            num_ctx=_EMBEDDING_CONTEXT_TOKENS,
+            keep_alive=_KEEP_LOADED_SECONDS,
         )
     credentials: dict[str, Any] = {
         "openai_api_key": settings.openai_api_key,

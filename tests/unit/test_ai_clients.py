@@ -133,3 +133,11 @@ async def test_local_settings_never_call_openai(server: Server) -> None:
     await clients.embeddings.aembed_query("Hi")
     await clients.transcribe(b"mp3")
     assert all(path.startswith("/ollama/") for path, _, _ in server.received)
+
+
+async def test_the_local_embedding_model_leaves_room_for_the_chat_model(server: Server) -> None:
+    """With Ollama's defaults the two push each other out of memory at every question."""
+    await create_ai_clients(local(server)).embeddings.aembed_query("Hi")
+    sent = json.loads(server.received[0][2])
+    assert sent["options"]["num_ctx"] == 4096
+    assert sent["keep_alive"] == 30 * 60
