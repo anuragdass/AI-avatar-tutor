@@ -23,6 +23,8 @@ from app.services.chat import Turn
 
 router = APIRouter(tags=["sessions"])
 
+_MAX_POSITION = 2**63 - 1  # what the database column can hold
+
 
 @router.post("/spaces/{space_id}/sessions", status_code=status.HTTP_201_CREATED)
 async def create_session(
@@ -68,7 +70,7 @@ async def list_messages(
     session_id: UUID,
     user: CurrentUser,
     services: ServicesDep,
-    before: int | None = None,
+    before: Annotated[int | None, Query(ge=0, le=_MAX_POSITION)] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> list[MessageRead]:
     """The newest messages, oldest first. For older ones, pass the lowest position as `before`."""

@@ -69,12 +69,13 @@ class FakeChatModel(BaseChatModel):
         self, messages: list[BaseMessage], *_: Any, **__: Any
     ) -> AsyncIterator[ChatGenerationChunk]:
         self.reply_inputs.append(messages)
+        delay = self.token_delay
         if self.error:
             raise self.error
         try:
             for word in re.findall(r"\S+\s*", self.reply) or [""]:
                 yield ChatGenerationChunk(message=AIMessageChunk(content=word))
-                await asyncio.sleep(self.token_delay)
+                await asyncio.sleep(delay)
         finally:
             if self.stream_closed:
                 self.stream_closed.set()

@@ -49,3 +49,9 @@ async def test_an_expired_lock_is_not_an_error(redis: Redis) -> None:
     name = str(uuid4())
     async with RedisLocks(redis).hold(name):
         await redis.delete(f"lock:{name}")
+
+
+async def test_losing_redis_while_working_does_not_undo_the_work(redis: Redis) -> None:
+    async with RedisLocks(redis).hold(str(uuid4())):
+        redis.connection_pool.connection_kwargs["port"] = 1
+        await redis.connection_pool.disconnect()

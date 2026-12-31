@@ -89,6 +89,11 @@ class SessionBusyError(AppError):
     code = "session_busy"
 
 
+class LocksUnavailableError(AppError):
+    status_code = 503
+    code = "locks_unavailable"
+
+
 class SessionAlreadyStartedError(AppError):
     status_code = 409
     code = "session_already_started"

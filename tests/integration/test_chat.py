@@ -262,7 +262,8 @@ class TestLongSession:
     async def test_the_older_part_becomes_a_summary(
         self, client: httpx.AsyncClient, session: str, upload: Upload, ai: FakeAI, jobs: FakeJobs
     ) -> None:
-        await upload("rocks.txt", b"Volcanoes erupt")
+        # Unlike the messages, so that no answer is drafted from it at the same time.
+        await upload("rocks.txt", b"Granite")
         jobs.is_down = True
         for number in range(3):
             await ask(client, session, f"Message number {number} about volcanoes")
