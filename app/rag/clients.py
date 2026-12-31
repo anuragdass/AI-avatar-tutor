@@ -10,10 +10,11 @@ from langchain_ollama import OllamaEmbeddings
 from langchain_openai import OpenAIEmbeddings
 from openai import AsyncOpenAI
 
-from app.core.config import EMBEDDING_DIMENSIONS, LLMProviderName, Settings
+from app.core.config import EMBEDDING_DIMENSIONS, TINYASR, LLMProviderName, Settings
 from app.guardrails.moderation import Moderator, create_moderator
 from app.llm.base import LLMProvider
 from app.llm.registry import create_llm_providers
+from app.rag.tinyasr import TinyASR
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +61,8 @@ def _create_embeddings(settings: Settings) -> Embeddings:
 
 
 def _create_transcriber(settings: Settings) -> Transcriber:
+    if settings.transcription_model == TINYASR:
+        return TinyASR(settings.tinyasr_dir)
     provider, _, model = settings.transcription_model.partition(":")
     if provider == LLMProviderName.OLLAMA:
         # Ollama offers the same endpoint. It ignores the key, but the client needs one.

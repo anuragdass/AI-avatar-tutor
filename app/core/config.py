@@ -11,6 +11,7 @@ from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 EMBEDDING_DIMENSIONS = 1536  # the size of the database column
+TINYASR = "tinyasr"
 
 
 class LLMProviderName(StrEnum):
@@ -72,7 +73,9 @@ class Settings(BaseSettings):
     # OpenAI or Ollama. After changing the embedding model, a scheduled job processes all files
     # again, because only vectors from the same model can be compared.
     embedding_model: str = "openai:text-embedding-3-small"
+    # OpenAI, Ollama, or "tinyasr", which runs inside the document worker. See app/rag/tinyasr.py.
     transcription_model: str = "openai:gpt-transcribe"
+    tinyasr_dir: Path = Path("/opt/tinyasr")
 
     # Who hears and speaks when the user does not choose. See app/providers/registry.py.
     default_audio_provider: Literal["openai", "elevenlabs"] = "openai"
@@ -127,9 +130,10 @@ class Settings(BaseSettings):
         self._check_model("INGESTION_MODEL", self.ingestion_model)
         self._check_model("ROUTER_MODEL", self.router_model)
         self._check_model("EMBEDDING_MODEL", self.embedding_model, _HAS_EMBEDDINGS_AND_SPEECH)
-        self._check_model(
-            "TRANSCRIPTION_MODEL", self.transcription_model, _HAS_EMBEDDINGS_AND_SPEECH
-        )
+        if self.transcription_model != TINYASR:
+            self._check_model(
+                "TRANSCRIPTION_MODEL", self.transcription_model, _HAS_EMBEDDINGS_AND_SPEECH
+            )
         if self.chunk_overlap >= self.chunk_size:
             raise ValueError("CHUNK_OVERLAP must be smaller than CHUNK_SIZE")
         if self.smtp_host and not self.smtp_from:
