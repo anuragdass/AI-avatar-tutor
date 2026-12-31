@@ -5,6 +5,7 @@ import json
 import logging
 from collections.abc import Awaitable, Sequence
 from typing import Any, Protocol
+from uuid import UUID
 
 from langchain_core.language_models import BaseChatModel
 from redis.exceptions import RedisError
@@ -79,7 +80,7 @@ class ModelCatalog:
     def create(self, model: str) -> BaseChatModel:
         return self._provider(model).create(model.partition(":")[2])
 
-    def user_options(self, model: str, user_id: str) -> dict[str, Any]:
+    def user_options(self, model: str, user_id: UUID) -> dict[str, Any]:
         return self._provider(model).user_options(user_tag(user_id))
 
     def _provider(self, model: str) -> LLMProvider:

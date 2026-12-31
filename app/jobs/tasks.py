@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Callable, Coroutine
 from functools import cache
 from typing import Any
+from uuid import UUID
 
 from aiosmtplib import SMTPException
 from celery import shared_task
@@ -37,7 +38,7 @@ def _run(job: Callable[[WorkerServices], Coroutine[Any, Any, None]]) -> None:
 
 @shared_task(name=queue.PROCESS_DOCUMENT, time_limit=queue.DOCUMENT_TIME_LIMIT)
 def process_document(document_id: str) -> None:
-    _run(lambda services: services.ingestion.process(document_id))
+    _run(lambda services: services.ingestion.process(UUID(document_id)))
 
 
 @shared_task(
@@ -65,3 +66,9 @@ def refresh_models() -> None:
 @shared_task(name=queue.DELETE_EXPIRED)
 def delete_expired() -> None:
     _run(lambda services: services.accounts.delete_expired())
+    _run(lambda services: services.ingestion.delete_unused_files())
+
+
+@shared_task(name=queue.SUMMARIZE_SESSION)
+def summarize_session(session_id: str) -> None:
+    _run(lambda services: services.summarizer.summarize(UUID(session_id)))

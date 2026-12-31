@@ -2,8 +2,10 @@
 
 import asyncio
 import logging
+import time
 from datetime import timedelta
 from pathlib import Path
+from uuid import UUID
 
 from langchain_core.documents import Document
 from langchain_core.language_models import BaseChatModel
@@ -11,8 +13,8 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from app.core.errors import AppError, ContentExtractionError
+from app.db.documents import DocumentRepository
 from app.db.models import DocumentKind, DocumentRecord, DocumentStatus, utc_now
-from app.db.repository import DocumentRepository
 from app.guardrails.text import SENSITIVE, clean, enclose
 from app.jobs.queue import DOCUMENT_TIME_LIMIT, JobQueue
 from app.rag.media_loader import MediaLoader
@@ -27,6 +29,7 @@ _TIMEOUT_SECONDS = DOCUMENT_TIME_LIMIT - 5 * 60  # leaves time to record the fai
 _MAX_ATTEMPTS = 3
 _KEEP_ALIVE_SECONDS = 20
 _ABANDONED_AFTER = timedelta(minutes=2)
+_UNUSED_AFTER = timedelta(hours=1)  # an upload is saved before its record
 _WAITING_TOO_LONG = timedelta(minutes=10)
 
 
@@ -48,6 +51,7 @@ class IngestionService:
         summary_model: BaseChatModel,
         uploads_dir: Path,
         jobs: JobQueue,
+        embedding_model: str,
     ) -> None:
         self._repository = repository
         self._chunks = chunks
@@ -56,8 +60,9 @@ class IngestionService:
         self._summary_model = summary_model
         self._uploads_dir = uploads_dir
         self._jobs = jobs
+        self._embedding_model = embedding_model
 
-    async def process(self, document_id: str) -> None:
+    async def process(self, document_id: UUID) -> None:
         """Safe to call twice for one document: the second call does nothing."""
         record = await self._repository.claim(
             document_id, abandoned_before=utc_now() - _ABANDONED_AFTER
@@ -72,7 +77,6 @@ class IngestionService:
                 await self._make_searchable(record)
         except Exception as exc:
             logger.exception("Processing failed for document %s", document_id)
-            await self._chunks.delete(document_id)
             await self._repository.update(
                 document_id, status=DocumentStatus.FAILED, error=_user_message(exc)
             )
@@ -81,32 +85,40 @@ class IngestionService:
             await asyncio.gather(keep_alive, return_exceptions=True)
 
     async def recover(self) -> None:
-        """Queue documents whose job was lost, for example when a worker was killed."""
+        """Queue documents whose job was lost, for example when a worker was killed.
+
+        Also those made searchable with another embedding model than the one in use now.
+        """
+        for document_id in await self._repository.reset_outdated(self._embedding_model):
+            await self._jobs.process_document(document_id)
         now = utc_now()
         for document_id in await self._repository.list_stuck(
             waiting_since=now - _WAITING_TOO_LONG, abandoned_before=now - _ABANDONED_AFTER
         ):
             await self._jobs.process_document(document_id)
 
-    async def _keep_alive(self, document_id: str) -> None:
+    async def delete_unused_files(self) -> None:
+        """Remove files whose document is gone, for example when a deletion was cut short."""
+        before = time.time() - _UNUSED_AFTER.total_seconds()
+        # Read the folder first, so a file saved after this is never taken for an unused one.
+        files = await asyncio.to_thread(lambda: list(self._uploads_dir.iterdir()))
+        in_use = await self._repository.list_stored_names()
+
+        def delete() -> None:
+            for file in files:
+                if file.name not in in_use and file.stat().st_mtime < before:
+                    file.unlink(missing_ok=True)
+
+        await asyncio.to_thread(delete)
+
+    async def _keep_alive(self, document_id: UUID) -> None:
         while True:
             await asyncio.sleep(_KEEP_ALIVE_SECONDS)
             await self._repository.touch(document_id)
 
     async def _make_searchable(self, record: DocumentRecord) -> None:
-        await self._chunks.delete(record.id)  # left over from an unfinished run
         chunks = await self._split(record)
-        await self._chunks.add(record.id, chunks)
-        summary = await self._summarize(chunks)
-        still_exists = await self._repository.update(
-            record.id,
-            status=DocumentStatus.READY,
-            summary=summary,
-            chunk_count=len(chunks),
-            error=None,
-        )
-        if not still_exists:  # deleted while it was being processed
-            await self._chunks.delete(record.id)
+        await self._chunks.publish(record.id, chunks, await self._summarize(chunks))
 
     async def _split(self, record: DocumentRecord) -> list[Document]:
         path = self._uploads_dir / record.stored_name
@@ -121,8 +133,6 @@ class IngestionService:
             raise ContentExtractionError(
                 "No readable text or speech was found. Scanned pages are not supported."
             )
-        for chunk in chunks:
-            chunk.metadata |= {"document_id": record.id, "filename": record.filename}
         return chunks
 
     async def _summarize(self, chunks: list[Document]) -> str:

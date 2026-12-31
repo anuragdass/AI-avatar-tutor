@@ -8,7 +8,7 @@ from langchain_core.embeddings import Embeddings
 from langchain_openai import OpenAIEmbeddings
 from openai import AsyncOpenAI
 
-from app.core.config import Settings
+from app.core.config import EMBEDDING_DIMENSIONS, Settings
 from app.guardrails.moderation import Moderator, create_moderator
 from app.llm.base import LLMProvider
 from app.llm.registry import create_llm_providers
@@ -47,6 +47,7 @@ def create_ai_clients(settings: Settings) -> AIClients:
         llm_providers=create_llm_providers(settings),
         embeddings=OpenAIEmbeddings(
             model=settings.embedding_model,
+            dimensions=EMBEDDING_DIMENSIONS,
             **credentials,
             # Our texts are always short enough. Checking would download a tokenizer first, which
             # delays the first answer by seconds.

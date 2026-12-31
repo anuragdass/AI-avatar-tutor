@@ -62,6 +62,36 @@ class RateLimitedError(AppError):
         self.headers = {"Retry-After": str(retry_after)}
 
 
+class SpaceNotFoundError(AppError):
+    status_code = 404
+    code = "space_not_found"
+
+
+class SessionNotFoundError(AppError):
+    status_code = 404
+    code = "session_not_found"
+
+
+class MessageNotFoundError(AppError):
+    status_code = 404
+    code = "message_not_found"
+
+
+class SessionBusyError(AppError):
+    status_code = 409
+    code = "session_busy"
+
+
+class SessionAlreadyStartedError(AppError):
+    status_code = 409
+    code = "session_already_started"
+
+
+class MessageConflictError(AppError):
+    status_code = 409
+    code = "message_conflict"
+
+
 class DocumentNotFoundError(AppError):
     status_code = 404
     code = "document_not_found"

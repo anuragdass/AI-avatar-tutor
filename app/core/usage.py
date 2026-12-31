@@ -1,3 +1,5 @@
+from uuid import UUID
+
 from app.core.config import Settings
 from app.core.rate_limit import RateLimiter
 
@@ -13,14 +15,14 @@ class UsageLimits:
             RateLimiter(settings.chat_turns_per_day, _DAY),
         )
         self._uploads = RateLimiter(settings.uploads_per_hour, _HOUR)
-        self._sessions = RateLimiter(settings.tutor_sessions_per_hour, _HOUR)
+        self._connections = RateLimiter(settings.tutor_connections_per_hour, _HOUR)
 
-    def count_turn(self, user_id: str) -> None:
+    def count_turn(self, user_id: UUID) -> None:
         for limiter in self._turns:
-            limiter.hit(user_id)
+            limiter.hit(str(user_id))
 
-    def count_upload(self, user_id: str) -> None:
-        self._uploads.hit(user_id)
+    def count_upload(self, user_id: UUID) -> None:
+        self._uploads.hit(str(user_id))
 
-    def count_session(self, user_id: str) -> None:
-        self._sessions.hit(user_id)
+    def count_connection(self, user_id: UUID) -> None:
+        self._connections.hit(str(user_id))

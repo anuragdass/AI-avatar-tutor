@@ -1,54 +1,47 @@
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
+from uuid import UUID
 
-from app.core.config import TutorMode
-from app.core.errors import ProviderNotConfiguredError, UnknownProviderError
-from app.guardrails.text import user_tag
-from app.providers.base import SessionProvider
-from app.schemas.sessions import SessionProviderRead, TutorModeRead, TutorSession
+from app.core.errors import MessageNotFoundError, SessionNotFoundError
+from app.db.models import Message, StudySession
+from app.db.sessions import StudySessionRepository
 
 
-class SessionService:
-    """Starts audio or video sessions with the provider the user chose."""
+class StudySessionService:
+    """Manages study sessions. ChatService runs the conversation in them."""
 
-    def __init__(
-        self,
-        providers: Mapping[TutorMode, Sequence[SessionProvider]],
-        defaults: Mapping[TutorMode, str],
+    def __init__(self, repository: StudySessionRepository) -> None:
+        self._repository = repository
+
+    async def create(self, space_id: UUID, title: str | None) -> StudySession:
+        return await self._repository.add(space_id, title)
+
+    async def list_in_space(self, space_id: UUID) -> Sequence[StudySession]:
+        return await self._repository.list_in_space(space_id)
+
+    async def get(self, user_id: UUID, session_id: UUID) -> StudySession:
+        record = await self._repository.get_owned(session_id, user_id)
+        if record is None:
+            raise SessionNotFoundError("The session does not exist.")
+        return record
+
+    async def rename(self, user_id: UUID, session_id: UUID, title: str) -> StudySession:
+        await self.get(user_id, session_id)
+        await self._repository.rename(session_id, title)
+        return await self.get(user_id, session_id)
+
+    async def delete(self, user_id: UUID, session_id: UUID) -> None:
+        await self.get(user_id, session_id)
+        await self._repository.delete(session_id)
+
+    async def list_messages(
+        self, user_id: UUID, session_id: UUID, *, before: int | None, limit: int
+    ) -> Sequence[Message]:
+        await self.get(user_id, session_id)
+        return await self._repository.list_messages(session_id, before=before, limit=limit)
+
+    async def set_heard(
+        self, user_id: UUID, session_id: UUID, message_id: UUID, heard_chars: int
     ) -> None:
-        self._providers = providers
-        self._defaults = defaults
-
-    def list_modes(self) -> list[TutorModeRead]:
-        return [
-            TutorModeRead(
-                mode=mode,
-                default=default.name if (default := self._default(mode)) else None,
-                providers=[
-                    SessionProviderRead(
-                        id=provider.name, label=provider.label, available=provider.is_configured
-                    )
-                    for provider in providers
-                ],
-            )
-            for mode, providers in self._providers.items()
-        ]
-
-    async def create(
-        self, user_id: str, mode: TutorMode, provider_name: str | None
-    ) -> TutorSession:
-        provider = self._find(mode, provider_name) if provider_name else self._default(mode)
-        if provider is None or not provider.is_configured:
-            raise ProviderNotConfiguredError(f"This {mode} tutor is not set up on this server.")
-        return TutorSession(mode=mode, connection=await provider.connect(user_tag(user_id)))
-
-    def _find(self, mode: TutorMode, name: str) -> SessionProvider:
-        for provider in self._providers[mode]:
-            if provider.name == name:
-                return provider
-        raise UnknownProviderError(f"There is no {mode} provider with this name.")
-
-    def _default(self, mode: TutorMode) -> SessionProvider | None:
-        """The provider from settings, or another one when that has no key."""
-        available = [provider for provider in self._providers[mode] if provider.is_configured]
-        preferred = [provider for provider in available if provider.name == self._defaults[mode]]
-        return next(iter(preferred or available), None)
+        await self.get(user_id, session_id)
+        if not await self._repository.set_heard(session_id, message_id, heard_chars):
+            raise MessageNotFoundError("The session has no such tutor message.")

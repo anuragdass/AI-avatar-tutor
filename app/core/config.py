@@ -9,6 +9,8 @@ from urllib.parse import urlsplit
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+EMBEDDING_DIMENSIONS = 1536  # the size of the database column
+
 
 class LLMProviderName(StrEnum):
     OPENAI = "openai"
@@ -35,8 +37,7 @@ class Settings(BaseSettings):
 
     # docker-compose.yml sets these.
     redis_url: str = "redis://localhost:6379/0"
-    chroma_host: str = "localhost"
-    chroma_port: int = 8000
+    database_url: SecretStr = SecretStr("postgresql+psycopg://tutor:tutor@localhost:5432/tutor")
 
     smtp_host: str | None = None
     smtp_port: int = 587
@@ -59,6 +60,8 @@ class Settings(BaseSettings):
     # Decides how to handle each message, so it should be fast.
     router_model: str = "openai:gpt-6-luna"
     moderation_model: str = "omni-moderation-latest"
+    # After changing the embedding model, a scheduled job processes all files
+    # again, because only vectors from the same model can be compared.
     embedding_model: str = "text-embedding-3-small"
     transcription_model: str = "gpt-transcribe"
 
@@ -95,14 +98,18 @@ class Settings(BaseSettings):
     chat_turns_per_minute: int = Field(default=30, gt=0)
     chat_turns_per_day: int = Field(default=1000, gt=0)
     uploads_per_hour: int = Field(default=30, gt=0)
-    tutor_sessions_per_hour: int = Field(default=30, gt=0)
+    tutor_connections_per_hour: int = Field(default=30, gt=0)
 
     max_upload_mb: int = Field(default=500, gt=0)
     chunk_size: int = Field(default=1000, gt=0)
     chunk_overlap: int = Field(default=150, ge=0)
     retrieval_top_k: int = Field(default=6, gt=0)
     retrieval_min_score: float = Field(default=0.25, ge=0, le=1)
-    history_messages: int = Field(default=20, gt=0)
+
+    # A session keeps its newest messages word for word. Once they pass this many tokens, all but
+    # the last few are folded into the session's summary.
+    memory_max_tokens: int = Field(default=6000, gt=0)
+    memory_keep_messages: int = Field(default=12, gt=0)
 
     @model_validator(mode="after")
     def _check_consistency(self) -> Self:
@@ -153,14 +160,6 @@ class Settings(BaseSettings):
     @property
     def uploads_dir(self) -> Path:
         return self.data_dir / "uploads"
-
-    @property
-    def database_path(self) -> Path:
-        return self.data_dir / "tutor.db"
-
-    @property
-    def database_url(self) -> str:
-        return f"sqlite+aiosqlite:///{self.database_path}"
 
 
 @lru_cache

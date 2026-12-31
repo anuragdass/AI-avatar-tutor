@@ -8,7 +8,7 @@ import pytest
 from app.core.config import Settings
 from tests.conftest import ProviderHandler
 
-URL = "/api/v1/tutor/sessions"
+URL = "/api/v1/tutor/connections"
 MODES = "/api/v1/tutor/modes"
 PROVIDERS = [
     ("audio", "openai"),

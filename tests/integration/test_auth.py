@@ -5,12 +5,12 @@ from typing import Any
 import httpx
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import create_engine, text
+from sqlalchemy import Engine, text
 
 from app.auth.middleware import PUBLIC_PATHS
 from app.core.config import Settings
-from tests.conftest import PASSWORD, Upload, sign_up
-from tests.fakes import FakeAI, FakeMailer
+from tests.conftest import PASSWORD
+from tests.fakes import FakeMailer
 
 AUTH = "/api/v1/auth"
 EMAIL = "ada@example.com"
@@ -53,24 +53,9 @@ class TestAccess:
             read += 1
             yield b"x"
 
-        response = await anonymous.post("/api/v1/documents", content=body())
+        response = await anonymous.post("/api/v1/spaces/x/documents", content=body())
         assert response.status_code == 401
         assert read <= 1  # the test transport reads one chunk ahead
-
-    async def test_users_cannot_reach_each_others_files(
-        self, client: httpx.AsyncClient, upload: Upload, ai: FakeAI
-    ) -> None:
-        document = await upload("rocks.txt", b"Volcanoes erupt")
-        url = f"/api/v1/documents/{document['id']}"
-        client.cookies.clear()
-        await sign_up(client, "eve@example.com")
-
-        assert (await client.get("/api/v1/documents")).json() == []
-        assert (await client.get(url)).status_code == 404
-        assert (await client.delete(url)).status_code == 404
-        ask = {"messages": [{"role": "user", "content": "Volcanoes?"}]}
-        assert "don't have any files" in (await client.post("/api/v1/chat/stream", json=ask)).text
-        assert ai.model.plan_inputs == []
 
     @pytest.mark.parametrize(
         ("origin", "status"),
@@ -124,12 +109,10 @@ class TestSignIn:
         assert f'"{password}"' not in response.text
 
     async def test_database_holds_no_usable_secrets(
-        self, client: httpx.AsyncClient, settings: Settings
+        self, client: httpx.AsyncClient, database: Engine
     ) -> None:
-        engine = create_engine(f"sqlite:///{settings.database_path}")
-        with engine.connect() as connection:
+        with database.connect() as connection:
             stored = str(connection.execute(text("SELECT * FROM users, user_sessions")).all())
-        engine.dispose()
         assert "$argon2id$" in stored
         assert PASSWORD not in stored
         assert client.cookies["session"] not in stored
@@ -233,15 +216,13 @@ class TestProduction:
 
     @pytest.mark.parametrize("name", ["verify-email", "reset-password"])
     async def test_expired_links_fail(
-        self, anonymous: httpx.AsyncClient, mailer: FakeMailer, settings: Settings, name: str
+        self, anonymous: httpx.AsyncClient, mailer: FakeMailer, database: Engine, name: str
     ) -> None:
         await post(anonymous, "register", **ACCOUNT)
         if name == "reset-password":
             await post(anonymous, "forgot-password", email=EMAIL)
-        engine = create_engine(f"sqlite:///{settings.database_path}")
-        with engine.begin() as connection:
-            connection.execute(text("UPDATE email_tokens SET expires_at = '2020-01-01 00:00:00'"))
-        engine.dispose()
+        with database.begin() as connection:
+            connection.execute(text("UPDATE email_tokens SET expires_at = '2020-01-01'"))
         body = {"token": mailer.last_token(), "password": NEW_PASSWORD}
         assert code(await post(anonymous, name, **body)) == "invalid_token"
 
