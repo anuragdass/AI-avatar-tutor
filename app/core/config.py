@@ -1,5 +1,6 @@
 """Application settings, read from environment variables or a `.env` file."""
 
+from collections.abc import Collection
 from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
@@ -16,6 +17,10 @@ class LLMProviderName(StrEnum):
     OPENAI = "openai"
     ANTHROPIC = "anthropic"
     GOOGLE = "google"
+    OLLAMA = "ollama"
+
+
+_HAS_EMBEDDINGS_AND_SPEECH = (LLMProviderName.OPENAI, LLMProviderName.OLLAMA)
 
 
 class TutorMode(StrEnum):
@@ -46,24 +51,28 @@ class Settings(BaseSettings):
     smtp_from: str | None = None
     smtp_security: Literal["starttls", "tls", "none"] = "starttls"
 
-    # OpenAI also makes files searchable and transcribes uploads, so its key is always needed.
-    openai_api_key: SecretStr = Field(min_length=1)
+    openai_api_key: SecretStr | None = None
     openai_base_url: str = "https://api.openai.com/v1"
     anthropic_api_key: SecretStr | None = None
     anthropic_base_url: str = "https://api.anthropic.com"
     google_api_key: SecretStr | None = None
     google_base_url: str = "https://generativelanguage.googleapis.com"
+    # Models on your own computer: http://localhost:11434, or from Docker
+    # http://host.docker.internal:11434.
+    ollama_base_url: str | None = None
 
     # Chat models are named provider:model. GET /api/v1/models lists them.
     default_chat_model: str = "openai:gpt-6.1-terra"
     ingestion_model: str = "openai:gpt-6.1-terra"
     # Decides how to handle each message, so it should be fast.
     router_model: str = "openai:gpt-6-luna"
+    # OpenAI's, and free. Without an OpenAI key nothing is checked for harm, so production needs
+    # one.
     moderation_model: str = "omni-moderation-latest"
-    # After changing the embedding model, a scheduled job processes all files
+    # OpenAI or Ollama. After changing the embedding model, a scheduled job processes all files
     # again, because only vectors from the same model can be compared.
-    embedding_model: str = "text-embedding-3-small"
-    transcription_model: str = "gpt-transcribe"
+    embedding_model: str = "openai:text-embedding-3-small"
+    transcription_model: str = "openai:gpt-transcribe"
 
     # Who hears and speaks when the user does not choose. See app/providers/registry.py.
     default_audio_provider: Literal["openai", "elevenlabs"] = "openai"
@@ -117,28 +126,41 @@ class Settings(BaseSettings):
         self._check_model("DEFAULT_CHAT_MODEL", self.default_chat_model)
         self._check_model("INGESTION_MODEL", self.ingestion_model)
         self._check_model("ROUTER_MODEL", self.router_model)
+        self._check_model("EMBEDDING_MODEL", self.embedding_model, _HAS_EMBEDDINGS_AND_SPEECH)
+        self._check_model(
+            "TRANSCRIPTION_MODEL", self.transcription_model, _HAS_EMBEDDINGS_AND_SPEECH
+        )
         if self.chunk_overlap >= self.chunk_size:
             raise ValueError("CHUNK_OVERLAP must be smaller than CHUNK_SIZE")
         if self.smtp_host and not self.smtp_from:
             raise ValueError("SMTP_FROM is required with SMTP_HOST")
         if not self.debug:
+            if not self.openai_api_key:
+                raise ValueError("OPENAI_API_KEY is required for harm checks unless DEBUG=true")
             if not self.smtp_host:
                 raise ValueError("SMTP_HOST is required unless DEBUG=true")
             if not self.frontend_url.startswith("https://"):
                 raise ValueError("FRONTEND_URL must use https unless DEBUG=true")
         return self
 
-    def _check_model(self, setting: str, model: str) -> None:
-        keys = {
+    def _check_model(
+        self,
+        setting: str,
+        model: str,
+        allowed: Collection[LLMProviderName] = tuple(LLMProviderName),
+    ) -> None:
+        configured = {
             LLMProviderName.OPENAI: self.openai_api_key,
             LLMProviderName.ANTHROPIC: self.anthropic_api_key,
             LLMProviderName.GOOGLE: self.google_api_key,
+            LLMProviderName.OLLAMA: self.ollama_base_url,
         }
         provider, _, model_id = model.partition(":")
-        if provider not in keys or not model_id:
-            raise ValueError(f"{setting} must be provider:model, for {', '.join(keys)}")
-        if not keys[LLMProviderName(provider)]:
-            raise ValueError(f"{setting} needs {provider.upper()}_API_KEY")
+        if provider not in allowed or not model_id:
+            raise ValueError(f"{setting} must be provider:model, for {', '.join(allowed)}")
+        if not configured[LLMProviderName(provider)]:
+            needed = "BASE_URL" if provider == LLMProviderName.OLLAMA else "API_KEY"
+            raise ValueError(f"{setting} needs {provider.upper()}_{needed}")
 
     @property
     def require_email_verification(self) -> bool:
