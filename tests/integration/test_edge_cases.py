@@ -14,7 +14,7 @@ from sqlalchemy import Engine, text
 from app.core.config import Settings
 from app.core.locks import RedisLocks
 from app.services.chat import TurnPlan
-from tests.conftest import Upload, ask, count_rows, create_session, spoken_text
+from tests.conftest import Upload, ask, count_rows, create_session, said, spoken_text
 from tests.fakes import FakeAI, FakeJobs, WordEmbeddings
 
 ANSWER = TurnPlan(action="answer", search_query="")
@@ -90,7 +90,7 @@ class TestSomethingBreaks:
             "complete",
             "complete",
         ]
-        assert [m.text for m in ai.model.reply_inputs[-1][1:]] == ["First", "Second"]
+        assert said(ai) == ["First", "Second"]
 
     async def test_search_is_down(
         self, client: httpx.AsyncClient, session: str, upload: Upload, ai: FakeAI
@@ -130,8 +130,7 @@ class TestSomethingBreaks:
         for number in range(3):
             await ask(client, session, f"Number {number}")
         await ask(client, session, "Last")
-        said = str([m.text for m in ai.model.reply_inputs[-1][1:]])
-        assert "Number 0" in said
+        assert "Number 0" in str(said(ai))
 
 
 class TestAtTheSameTime:
@@ -235,7 +234,7 @@ class TestUnusualInput:
         await client.patch(url, json={"heard_chars": heard})
         await ask(client, session, "Next")
         expected = ["Explain", *([remembered] if remembered else []), "Next"]
-        assert [m.text for m in ai.model.reply_inputs[-1][1:]] == expected
+        assert said(ai) == expected
 
     @pytest.mark.parametrize("heard", [-1, 1_000_001, "x", None])
     async def test_impossible_amounts_heard(

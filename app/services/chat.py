@@ -11,7 +11,7 @@ from uuid import UUID
 import anyio
 from langchain_core.documents import Document
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import BaseMessage, SystemMessage
+from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
 from app.core.errors import SessionNotFoundError
@@ -24,7 +24,7 @@ from app.guardrails.text import PERSONAL, SENSITIVE, clean, enclose
 from app.jobs.queue import JobQueue
 from app.llm.catalog import ModelCatalog
 from app.rag import prompts
-from app.rag.messages import human_message
+from app.rag.messages import ask_for_same_language, human_message
 from app.rag.vector_store import ChunkStore, Match
 from app.schemas.chat import (
     CameraFrame,
@@ -85,6 +85,7 @@ class _Context:
     summary: str | None
     history: list[BaseMessage]
     has_image: bool
+    is_opening: bool
 
 
 class ChatService:
@@ -216,6 +217,7 @@ class ChatService:
             summary=turn.memory.summary,
             history=history or [human_message(_OPENING_MESSAGE)],
             has_image=turn.image is not None,
+            is_opening=turn.latest is None,
         )
         if turn.latest is None:
             summaries = _format_summaries(documents)
@@ -307,7 +309,11 @@ class ChatService:
         if material:  # files are untrusted, so they never go in the system message
             messages.append(human_message(enclose("material", material)))
         messages += _format_memory(context)
-        messages += context.history
+        *earlier, latest = context.history
+        if context.is_opening or not isinstance(latest, HumanMessage):
+            messages += context.history
+        else:
+            messages += [*earlier, ask_for_same_language(latest)]
 
         async def text() -> AsyncGenerator[str]:
             async for chunk in context.model.astream(messages, **context.model_options):

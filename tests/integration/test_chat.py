@@ -14,7 +14,7 @@ from app.core.config import Settings
 from app.guardrails.moderation import Concern
 from app.rag import prompts
 from app.services.chat import TurnPlan
-from tests.conftest import Upload, ask, create_session, create_space, sign_up, spoken_text
+from tests.conftest import Upload, ask, create_session, create_space, said, sign_up, spoken_text
 from tests.fakes import FakeAI, FakeJobs
 
 JPEG = {"media_type": "image/jpeg", "data": base64.b64encode(b"\xff\xd8\xffdata").decode()}
@@ -203,11 +203,10 @@ class TestMemory:
         await upload("rocks.txt", b"Volcanoes erupt")
         await ask(client, session, "My name is Ada")
         await ask(client, session, "Who am I?")
-        said = [message.text for message in ai.model.reply_inputs[-1][1:]]
-        assert said == ["My name is Ada", "Hello there learner", "Who am I?"]
+        assert said(ai) == ["My name is Ada", "Hello there learner", "Who am I?"]
 
         await ask(client, await create_session(client, space), "And now?")
-        assert [message.text for message in ai.model.reply_inputs[-1][1:]] == ["And now?"]
+        assert said(ai) == ["And now?"]
 
     async def test_history_can_be_read_page_by_page(
         self, client: httpx.AsyncClient, session: str, upload: Upload, ai: FakeAI
@@ -249,9 +248,8 @@ class TestMemory:
         await ask(client, session, "Hi")
         ai.model.plan = TurnPlan(action="recall", search_query="")
         await ask(client, session, "What did we cover?")
-        system, *rest = ai.model.reply_inputs[-1]
-        assert prompts.RECALL_TASK in system.text
-        assert [m.text for m in rest] == ["Hi", "Hello there learner", "What did we cover?"]
+        assert prompts.RECALL_TASK in ai.model.reply_inputs[-1][0].text
+        assert said(ai) == ["Hi", "Hello there learner", "What did we cover?"]
 
 
 class TestLongSession:
@@ -279,9 +277,9 @@ class TestLongSession:
         assert "number 3" not in summarized
 
         await ask(client, session, "Message number 4 about volcanoes")
-        said = [message.text for message in ai.model.reply_inputs[-1][1:]]
-        assert said[0] == "<summary>\nNOTES\n</summary>"
-        assert "number 0" not in str(said)
+        remembered = said(ai)
+        assert remembered[0] == "<summary>\nNOTES\n</summary>"
+        assert "number 0" not in str(remembered)
         assert "NOTES" in str(ai.model.plan_inputs[-1])
         assert len(await history(client, session)) == 10  # the user still sees everything
         # The next summary builds on the one before.
