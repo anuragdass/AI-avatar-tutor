@@ -3,11 +3,13 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Request, Response, status
 
 from app.auth.service import SESSION_LIFETIME
+from app.core.config import Settings
 from app.dependencies import CurrentUser, ServicesDep
 from app.schemas.auth import (
     EmailRequest,
     LoginRequest,
     MessageResponse,
+    PasswordRequest,
     RegisterRequest,
     ResetPasswordRequest,
     TokenRequest,
@@ -67,9 +69,12 @@ async def log_in(
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 async def log_out(request: Request, response: Response, services: ServicesDep) -> None:
-    settings = services.settings
-    if token := request.cookies.get(settings.session_cookie_name):
+    if token := request.cookies.get(services.settings.session_cookie_name):
         await services.auth.log_out(token)
+    _delete_cookie(response, services.settings)
+
+
+def _delete_cookie(response: Response, settings: Settings) -> None:
     response.delete_cookie(
         settings.session_cookie_name, httponly=True, secure=not settings.debug, samesite="lax"
     )
@@ -90,3 +95,12 @@ async def reset_password(request: ResetPasswordRequest, services: ServicesDep) -
 @router.get("/me")
 async def get_me(user: CurrentUser) -> UserRead:
     return UserRead.model_validate(user)
+
+
+@router.post("/delete-account", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_account(
+    request: PasswordRequest, response: Response, user: CurrentUser, services: ServicesDep
+) -> None:
+    """Delete the account with all its spaces, files and sessions. This cannot be undone."""
+    services.documents.delete_files(await services.auth.delete_account(user, request.password))
+    _delete_cookie(response, services.settings)

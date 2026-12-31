@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from pydantic import SecretStr
 
 from app.providers.base import SessionProvider, unexpected_reply
-from app.schemas.sessions import OpenAIConnection
+from app.schemas.connections import OpenAIConnection
 
 _READ_ALOUD_INSTRUCTIONS = """\
 You are a text-to-speech voice. Read the text you are given aloud, word for word, in the language

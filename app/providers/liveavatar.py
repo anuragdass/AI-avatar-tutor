@@ -5,7 +5,7 @@ from typing import Any
 from pydantic import SecretStr
 
 from app.providers.base import SessionProvider, unexpected_reply
-from app.schemas.sessions import LiveAvatarConnection
+from app.schemas.connections import LiveAvatarConnection
 
 
 class LiveAvatarProvider(SessionProvider):

@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from pydantic import SecretStr
 
 from app.providers.base import SessionProvider, unexpected_reply
-from app.schemas.sessions import AnamConnection
+from app.schemas.connections import AnamConnection
 
 # Turns off Anam's own model, so it only says what we send it.
 _CLIENT_SIDE_LLM = "CUSTOMER_CLIENT_V1"

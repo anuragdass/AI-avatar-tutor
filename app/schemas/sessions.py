@@ -1,63 +1,50 @@
 from datetime import datetime
-from typing import Annotated, Literal
+from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
-from app.core.config import TutorMode
-
-
-class SessionProviderRead(BaseModel):
-    id: str
-    label: str
-    available: bool = Field(description="False when the server has no key for this provider")
+from app.db.models import MessageRole, MessageStatus
+from app.schemas.text import Name
 
 
-class TutorModeRead(BaseModel):
-    mode: TutorMode
-    default: str | None = Field(description="Null when no provider for this mode is available")
-    providers: list[SessionProviderRead]
+class StudySessionCreate(BaseModel):
+    title: Name | None = Field(default=None, description="Defaults to the first message")
 
 
-class TutorSessionCreate(BaseModel):
-    mode: TutorMode
-    provider: str | None = Field(default=None, description="Defaults to the mode's default")
+class StudySessionRename(BaseModel):
+    title: Name
 
 
-class OpenAIConnection(BaseModel):
-    provider: Literal["openai"] = "openai"
-    token: str
-    expires_at: datetime
+class StudySessionRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    space_id: UUID
+    title: str | None = Field(description="Null until the user has said something")
+    created_at: datetime
+    last_active_at: datetime
 
 
-class ElevenLabsConnection(BaseModel):
-    """Each token opens one WebSocket. To reconnect, create a new session."""
-
-    provider: Literal["elevenlabs"] = "elevenlabs"
-    speech_token: str
-    speech_model: str
-    voice_id: str
-    transcription_token: str
-    transcription_model: str
-    expires_at: datetime
+class SourceRead(BaseModel):
+    document_id: UUID = Field(description="The document may have been deleted since")
+    filename: str
+    location: str | None = Field(description="For example 'page 4', 'slide 2' or '12:30'")
 
 
-class AnamConnection(BaseModel):
-    provider: Literal["anam"] = "anam"
-    token: str
-    expires_at: datetime
+class MessageRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    position: int = Field(description="Pass the lowest one as `before` to get older messages")
+    role: MessageRole
+    content: str
+    status: MessageStatus
+    heard_chars: int | None = Field(description="Set when the user cut this message off")
+    sources: list[SourceRead]
+    created_at: datetime
 
 
-class LiveAvatarConnection(BaseModel):
-    provider: Literal["liveavatar"] = "liveavatar"
-    token: str
-
-
-Connection = Annotated[
-    OpenAIConnection | ElevenLabsConnection | AnamConnection | LiveAvatarConnection,
-    Field(discriminator="provider"),
-]
-
-
-class TutorSession(BaseModel):
-    mode: TutorMode
-    connection: Connection
+class MessageHeard(BaseModel):
+    heard_chars: int = Field(
+        ge=0, le=1_000_000, description="How many characters of the message were spoken"
+    )

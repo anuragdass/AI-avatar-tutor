@@ -1,5 +1,6 @@
 """Application settings, read from environment variables or a `.env` file."""
 
+from collections.abc import Collection
 from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
@@ -9,11 +10,18 @@ from urllib.parse import urlsplit
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+EMBEDDING_DIMENSIONS = 1536  # the size of the database column
+TINYASR = "tinyasr"
+
 
 class LLMProviderName(StrEnum):
     OPENAI = "openai"
     ANTHROPIC = "anthropic"
     GOOGLE = "google"
+    OLLAMA = "ollama"
+
+
+_HAS_EMBEDDINGS_AND_SPEECH = (LLMProviderName.OPENAI, LLMProviderName.OLLAMA)
 
 
 class TutorMode(StrEnum):
@@ -35,8 +43,7 @@ class Settings(BaseSettings):
 
     # docker-compose.yml sets these.
     redis_url: str = "redis://localhost:6379/0"
-    chroma_host: str = "localhost"
-    chroma_port: int = 8000
+    database_url: SecretStr = SecretStr("postgresql+psycopg://tutor:tutor@localhost:5432/tutor")
 
     smtp_host: str | None = None
     smtp_port: int = 587
@@ -45,22 +52,30 @@ class Settings(BaseSettings):
     smtp_from: str | None = None
     smtp_security: Literal["starttls", "tls", "none"] = "starttls"
 
-    # OpenAI also makes files searchable and transcribes uploads, so its key is always needed.
-    openai_api_key: SecretStr = Field(min_length=1)
+    openai_api_key: SecretStr | None = None
     openai_base_url: str = "https://api.openai.com/v1"
     anthropic_api_key: SecretStr | None = None
     anthropic_base_url: str = "https://api.anthropic.com"
     google_api_key: SecretStr | None = None
     google_base_url: str = "https://generativelanguage.googleapis.com"
+    # Models on your own computer: http://localhost:11434, or from Docker
+    # http://host.docker.internal:11434.
+    ollama_base_url: str | None = None
 
     # Chat models are named provider:model. GET /api/v1/models lists them.
     default_chat_model: str = "openai:gpt-6.1-terra"
     ingestion_model: str = "openai:gpt-6.1-terra"
     # Decides how to handle each message, so it should be fast.
     router_model: str = "openai:gpt-6-luna"
+    # OpenAI's, and free. Without an OpenAI key nothing is checked for harm, so production needs
+    # one.
     moderation_model: str = "omni-moderation-latest"
-    embedding_model: str = "text-embedding-3-small"
-    transcription_model: str = "gpt-transcribe"
+    # OpenAI or Ollama. After changing the embedding model, a scheduled job processes all files
+    # again, because only vectors from the same model can be compared.
+    embedding_model: str = "openai:text-embedding-3-small"
+    # OpenAI, Ollama, or "tinyasr", which runs inside the document worker. See app/rag/tinyasr.py.
+    transcription_model: str = "openai:gpt-transcribe"
+    tinyasr_dir: Path = Path("/opt/tinyasr")
 
     # Who hears and speaks when the user does not choose. See app/providers/registry.py.
     default_audio_provider: Literal["openai", "elevenlabs"] = "openai"
@@ -95,42 +110,61 @@ class Settings(BaseSettings):
     chat_turns_per_minute: int = Field(default=30, gt=0)
     chat_turns_per_day: int = Field(default=1000, gt=0)
     uploads_per_hour: int = Field(default=30, gt=0)
-    tutor_sessions_per_hour: int = Field(default=30, gt=0)
+    tutor_connections_per_hour: int = Field(default=30, gt=0)
 
     max_upload_mb: int = Field(default=500, gt=0)
+    max_storage_mb_per_user: int = Field(default=5_000, gt=0)
     chunk_size: int = Field(default=1000, gt=0)
     chunk_overlap: int = Field(default=150, ge=0)
     retrieval_top_k: int = Field(default=6, gt=0)
     retrieval_min_score: float = Field(default=0.25, ge=0, le=1)
-    history_messages: int = Field(default=20, gt=0)
+
+    # A session keeps its newest messages word for word. Once they pass this many tokens, all but
+    # the last few are folded into the session's summary.
+    memory_max_tokens: int = Field(default=6000, gt=0)
+    memory_keep_messages: int = Field(default=12, gt=0)
 
     @model_validator(mode="after")
     def _check_consistency(self) -> Self:
         self._check_model("DEFAULT_CHAT_MODEL", self.default_chat_model)
         self._check_model("INGESTION_MODEL", self.ingestion_model)
         self._check_model("ROUTER_MODEL", self.router_model)
+        self._check_model("EMBEDDING_MODEL", self.embedding_model, _HAS_EMBEDDINGS_AND_SPEECH)
+        if self.transcription_model != TINYASR:
+            self._check_model(
+                "TRANSCRIPTION_MODEL", self.transcription_model, _HAS_EMBEDDINGS_AND_SPEECH
+            )
         if self.chunk_overlap >= self.chunk_size:
             raise ValueError("CHUNK_OVERLAP must be smaller than CHUNK_SIZE")
         if self.smtp_host and not self.smtp_from:
             raise ValueError("SMTP_FROM is required with SMTP_HOST")
         if not self.debug:
+            if not self.openai_api_key:
+                raise ValueError("OPENAI_API_KEY is required for harm checks unless DEBUG=true")
             if not self.smtp_host:
                 raise ValueError("SMTP_HOST is required unless DEBUG=true")
             if not self.frontend_url.startswith("https://"):
                 raise ValueError("FRONTEND_URL must use https unless DEBUG=true")
         return self
 
-    def _check_model(self, setting: str, model: str) -> None:
-        keys = {
+    def _check_model(
+        self,
+        setting: str,
+        model: str,
+        allowed: Collection[LLMProviderName] = tuple(LLMProviderName),
+    ) -> None:
+        configured = {
             LLMProviderName.OPENAI: self.openai_api_key,
             LLMProviderName.ANTHROPIC: self.anthropic_api_key,
             LLMProviderName.GOOGLE: self.google_api_key,
+            LLMProviderName.OLLAMA: self.ollama_base_url,
         }
         provider, _, model_id = model.partition(":")
-        if provider not in keys or not model_id:
-            raise ValueError(f"{setting} must be provider:model, for {', '.join(keys)}")
-        if not keys[LLMProviderName(provider)]:
-            raise ValueError(f"{setting} needs {provider.upper()}_API_KEY")
+        if provider not in allowed or not model_id:
+            raise ValueError(f"{setting} must be provider:model, for {', '.join(allowed)}")
+        if not configured[LLMProviderName(provider)]:
+            needed = "BASE_URL" if provider == LLMProviderName.OLLAMA else "API_KEY"
+            raise ValueError(f"{setting} needs {provider.upper()}_{needed}")
 
     @property
     def require_email_verification(self) -> bool:
@@ -151,16 +185,12 @@ class Settings(BaseSettings):
         return self.max_upload_mb * 1024 * 1024
 
     @property
+    def max_storage_bytes_per_user(self) -> int:
+        return self.max_storage_mb_per_user * 1024 * 1024
+
+    @property
     def uploads_dir(self) -> Path:
         return self.data_dir / "uploads"
-
-    @property
-    def database_path(self) -> Path:
-        return self.data_dir / "tutor.db"
-
-    @property
-    def database_url(self) -> str:
-        return f"sqlite+aiosqlite:///{self.database_path}"
 
 
 @lru_cache

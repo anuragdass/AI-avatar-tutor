@@ -67,6 +67,14 @@ MODEL_LISTS: dict[str, dict[str, Any]] = {
 }
 
 
+OLLAMA_CAPABILITIES = {
+    "gemma4:e4b": ["completion", "vision", "audio"],
+    "text-only:8b": ["completion"],
+    "qwen3-embedding:4b": ["embedding"],
+}
+MODEL_LISTS["/ollama/api/tags"] = {"models": [{"model": name} for name in OLLAMA_CAPABILITIES]}
+
+
 class StubServer(ThreadingHTTPServer):
     sent: list[dict[str, Any]]
 
@@ -76,9 +84,12 @@ class _Handler(BaseHTTPRequestHandler):
         self._reply(200, MODEL_LISTS[self.path.split("?")[0]])
 
     def do_POST(self) -> None:
-        body = self.rfile.read(int(self.headers["Content-Length"]))
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path == "/ollama/api/show":
+            self._reply(200, {"capabilities": OLLAMA_CAPABILITIES[body["model"]], "model_info": {}})
+            return
         assert isinstance(self.server, StubServer)
-        self.server.sent.append(json.loads(body))
+        self.server.sent.append(body)
         self._reply(400, {"error": {"message": "stub", "type": "invalid_request_error"}})
 
     def _reply(self, status: int, body: dict[str, Any]) -> None:
@@ -109,6 +120,7 @@ def providers(stub: StubServer) -> dict[str, LLMProvider]:
     values: dict[str, Any] = {"debug": True}
     for name in ("openai", "anthropic", "google"):
         values |= {f"{name}_api_key": "test", f"{name}_base_url": f"{url}/{name}"}
+    values["ollama_base_url"] = f"{url}/ollama"
     settings = Settings.model_validate(values)
     return {provider.name: provider for provider in create_llm_providers(settings)}
 
@@ -119,12 +131,18 @@ def providers(stub: StubServer) -> dict[str, LLMProvider]:
         ("openai", ["gpt-6.1-terra"]),
         ("anthropic", ["claude-opus-5-6", "claude-newer-than-langchain"]),
         ("google", ["gemini-4-neon"]),
+        ("ollama", ["gemma4:e4b"]),
     ],
 )
 async def test_lists_only_models_that_suit_the_tutor(
     providers: dict[str, LLMProvider], name: str, expected: list[str]
 ) -> None:
     assert [model.id for model in await providers[name].list_models()] == expected
+
+
+def test_only_a_local_model_answers_one_by_one(providers: dict[str, LLMProvider]) -> None:
+    one_by_one = [name for name, p in providers.items() if not p.answers_in_parallel]
+    assert one_by_one == ["ollama"]
 
 
 async def _plan(provider: LLMProvider, model_id: str) -> None:
@@ -158,6 +176,14 @@ async def test_google_request(providers: dict[str, LLMProvider], stub: StubServe
     config = stub.sent[0]["generationConfig"]
     assert config["thinkingConfig"]["thinking_level"] == "LOW"
     assert config["responseMimeType"] == "application/json"
+
+
+async def test_ollama_request(providers: dict[str, LLMProvider], stub: StubServer) -> None:
+    await _plan(providers["ollama"], "gemma4:e4b")
+    [sent] = stub.sent
+    assert sent["think"] is False
+    assert sent["options"]["num_ctx"] >= 16_000  # the default would drop the tutor's rules
+    assert "action" in sent["format"]["properties"]
 
 
 @pytest.mark.parametrize(

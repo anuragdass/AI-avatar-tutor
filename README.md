@@ -3,6 +3,15 @@
 Upload documents, audio or video, then talk with a tutor that teaches only from those files. The
 user chooses a voice-only or a video tutor. The frontend lives in a separate repository.
 
+- **Spaces** hold what a user studies: documents, and any number of **sessions**. A session is one
+  saved conversation. Reopen it and the tutor remembers it. Start a new one and it begins fresh.
+- **Hybrid search** finds passages by meaning (pgvector) and by keywords (BM25), and combines both
+  with reciprocal rank fusion. Answers name their sources.
+- **Speech recognition in 30 MB:** [TinyASR](https://github.com/dkaraush/tinyasr) can turn recorded
+  lectures into text inside the worker, with no API key and without sending the audio anywhere.
+- **Cloud or local models:** OpenAI, Anthropic and Google, or [Ollama](https://ollama.com) on your
+  own computer.
+
 ## Run
 
 ```sh
@@ -10,8 +19,49 @@ cp .env.example .env          # add your OpenAI key
 docker compose up --build     # API docs: http://localhost:8000/docs
 ```
 
-This starts the API, two Celery workers, the scheduler, Redis and Chroma. Set `API_PORT` if port 8000
+This starts the API, two Celery workers, the scheduler, Redis and PostgreSQL. Set `API_PORT` if port 8000
 is taken. The interactive API docs are available only with `DEBUG=true`.
+
+### Without any API key
+
+Run the models on your own computer with [Ollama](https://ollama.com):
+
+```sh
+ollama pull gemma4:e4b            # chat, and reading images
+ollama pull qwen3-embedding:4b    # search by meaning
+```
+
+Then put this in `.env`, and leave the API keys empty:
+
+```sh
+DEBUG=true
+OLLAMA_BASE_URL=http://host.docker.internal:11434
+DEFAULT_CHAT_MODEL=ollama:gemma4:e4b
+INGESTION_MODEL=ollama:gemma4:e4b
+ROUTER_MODEL=ollama:gemma4:e4b
+EMBEDDING_MODEL=ollama:qwen3-embedding:4b
+TRANSCRIPTION_MODEL=tinyasr
+```
+
+Both models together use about 13 GB of memory. On a MacBook with an M1 Pro and 32 GB, the tutor
+starts to answer after about 4 seconds (median in two test sessions). Uploading many long files is
+slow. Any other Ollama model that can read images works too.
+
+Voice and video still need one of their providers, and harm checks are off without an OpenAI key, so
+production requires one.
+
+### Speech recognition for uploads
+
+`TRANSCRIPTION_MODEL=tinyasr` uses TinyASR. The image includes English, Spanish, Italian, Portuguese,
+Hindi, Marathi and Urdu. For other languages, add their models and build again:
+
+```sh
+docker compose build --build-arg TINYASR_MODELS="en-es-it-pt hi-mr-ur fr-de"
+```
+
+On the same MacBook, inside Docker, it works about 12 times faster than real time. Expect mistakes in
+rare words: in a short test it wrote "glucocene" for "glucose and". A recording in a language without a
+model is refused, not guessed.
 
 ## Local and production
 
@@ -33,8 +83,8 @@ Slow work runs in Celery (`app/jobs`), never in the API:
 | Container | Jobs |
 |---|---|
 | `document-worker` | Makes uploads searchable. `DOCUMENT_WORKERS` sets how many run at once |
-| `quick-worker` | Emails, and the scheduled jobs |
-| `scheduler` | Starts the scheduled jobs: requeue lost files, refresh the model list, delete expired sign-ins |
+| `quick-worker` | Emails, summaries of long sessions, and the scheduled jobs |
+| `scheduler` | Starts the scheduled jobs: requeue lost files, refresh the model list, delete expired sign-ins and unused files |
 
 ## Guardrails
 
@@ -43,22 +93,23 @@ Slow work runs in Celery (`app/jobs`), never in the API:
   emails and phone numbers from messages, before a chat model or the search sees them.
 - Text from files is marked as content and never placed in the system prompt.
 - OpenAI's moderation model checks each message and reply. If it is down, lessons continue.
-- Each user has limits on messages, uploads and sessions. See `app/core/config.py`.
+- Each user has limits on messages, uploads, storage and voice connections. See `app/core/config.py`.
 
 Planned search improvements are in [docs/rag-improvements.md](docs/rag-improvements.md).
 
 ## Develop
 
 ```sh
-docker compose build test
+docker compose build test test-postgres
 docker compose run --rm test                       # tests, in parallel
 docker compose run --rm test ruff check .
 docker compose run --rm test mypy
-docker compose run --rm -e DATA_DIR=/tmp/db test \
+docker compose run --rm test \
   sh -c "alembic upgrade head && alembic revision --autogenerate -m 'describe the change'"
 ```
 
-Rebuild the `test` image after changing dependencies.
+Tests use fake AI services and their own database, so they cost nothing. Never edit a migration by
+hand. Rebuild the `test` image after changing dependencies.
 
 ## Providers
 
@@ -67,7 +118,7 @@ available. Voices, avatars and defaults are settings in `app/core/config.py`.
 
 | For | Providers | To add one |
 | --- | --- | --- |
-| Chat model | OpenAI, Anthropic, Google | `LLMProvider` in `app/llm/base.py`, list it in `registry.py` |
+| Chat model | OpenAI, Anthropic, Google, Ollama | `LLMProvider` in `app/llm/base.py`, list it in `registry.py` |
 | Voice | OpenAI, ElevenLabs | `SessionProvider` in `app/providers/base.py`, list it in `registry.py` |
 | Video | Anam, LiveAvatar | the same |
 
@@ -89,19 +140,22 @@ Then, for a conversation:
 1. `GET /api/v1/models` lists the chat models, and `GET /api/v1/tutor/modes` lists the providers for
    `audio` and `video`. Use them for the dropdowns and the toggle. A mode whose `default` is null is
    not available.
-2. `POST /api/v1/tutor/sessions` with `{"mode": "audio", "provider": "elevenlabs"}` returns a
+2. Create a space with `POST /api/v1/spaces`, upload files to `/api/v1/spaces/{id}/documents`, and
+   start a session with `POST /api/v1/spaces/{id}/sessions`. To continue an older session, load its
+   history from `GET /api/v1/sessions/{id}/messages`.
+3. `POST /api/v1/tutor/connections` with `{"mode": "audio", "provider": "elevenlabs"}` returns a
    `connection` with short-lived tokens. The browser uses them to connect to that provider directly.
-3. When the user speaks or types, `POST /api/v1/chat/stream` with the chosen `model` and the
-   conversation so far. The model can change at any message. Send an empty `messages` list to have
-   the tutor open the session. This is the same in both modes.
-4. The reply is a stream of server-sent events: `sources`, `token`, then `done` or `error`. On
-   `error`, stop speaking. Speak the text through the session. With OpenAI, send `response.create`
-   with the text as the only `input` message, so that it reads the text and nothing else. This is a POST, so read it with `fetch`, not `EventSource`.
-5. When the user interrupts, abort the request, which stops the model, and stop the speech. In the
-   next request, send the tutor's cut-off message with `"interrupted": true` and only the words
-   that were spoken.
-6. To switch mode or provider, end the session and create another. The conversation carries over, because the
-   browser sends it with each message.
+4. When the user speaks or types, `POST /api/v1/sessions/{id}/messages` with `content`, the chosen
+   `model` and a new `id` (a UUID). Send only the new message: the server keeps the history. To
+   retry, send the same `id` again. In a new session, leave out `content` to have the tutor open it.
+5. The reply is a stream of server-sent events: `started` with the ID of the tutor's message, `sources`,
+   `token`, then `done` or `error`. On `error`, stop speaking. Speak the text through the connection.
+   With OpenAI, send `response.create` with the text as the only `input` message, so that it reads the
+   text and nothing else. This is a POST, so read it with `fetch`, not `EventSource`.
+6. When the user interrupts, abort the request, which stops the model, and stop the speech. Then
+   `PATCH /api/v1/sessions/{id}/messages/{message_id}` with `heard_chars`, the number of characters
+   that were spoken. The tutor remembers only those.
+7. To switch mode or provider, close the connection and create another. The session goes on.
 
 Give each provider one small adapter with the same interface (connect, on user message, speak,
 stop), chosen by `connection.provider`. Then changing provider does not affect the rest of the app.

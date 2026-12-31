@@ -33,16 +33,16 @@ class Segment:
     end: float
 
 
-async def _run(*args: str) -> tuple[bytes, str]:
+async def _run(*args: str, stdin: bytes | None = None) -> tuple[bytes, str]:
     process = await asyncio.create_subprocess_exec(
         *args,
-        stdin=asyncio.subprocess.DEVNULL,
+        stdin=asyncio.subprocess.DEVNULL if stdin is None else asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
     try:
         async with asyncio.timeout(_TIMEOUT_SECONDS):
-            stdout, stderr = await process.communicate()
+            stdout, stderr = await process.communicate(stdin)
     except TimeoutError as exc:
         raise ContentExtractionError("The file took too long to process.") from exc
     finally:
@@ -117,6 +117,16 @@ async def extract_audio(path: Path, segment: Segment) -> bytes:
         "ffmpeg", "-v", "error", *_INPUT_LIMITS, "-ss", f"{segment.start:.3f}",
         "-t", f"{segment.end - segment.start:.3f}", "-i", str(path),
         "-vn", "-ac", "1", "-ar", "16000", "-b:a", "48k", "-f", "mp3", "-",
+    )  # fmt: skip
+    return stdout
+
+
+async def decode_samples(audio_mp3: bytes) -> bytes:
+    """Turn audio made by `extract_audio` into 16 kHz mono 32-bit float samples."""
+    stdout, _ = await _run(
+        "ffmpeg", "-v", "error", "-f", "mp3", "-i", "pipe:0",
+        "-ac", "1", "-ar", "16000", "-f", "f32le", "-",
+        stdin=audio_mp3,
     )  # fmt: skip
     return stdout
 

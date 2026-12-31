@@ -1,11 +1,13 @@
+import asyncio
 import json
+from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx2
 import pytest
 from openai import AsyncOpenAI
 
-from app.guardrails.moderation import Concern, create_moderator
+from app.guardrails.moderation import Concern, UnsafeReplyError, create_moderator, watch
 from app.guardrails.text import PERSONAL, SENSITIVE, clean
 
 FAKE_KEY = "sk-" + "a1B2" * 8
@@ -62,3 +64,25 @@ def _moderation_client(status: int, flagged: str = "") -> AsyncOpenAI:
 )
 async def test_moderation(status: int, flagged: str, expected: Concern | None) -> None:
     assert await create_moderator(_moderation_client(status, flagged), "m")("text") == expected
+
+
+async def _say(*pieces: str) -> AsyncIterator[str]:
+    for piece in pieces:
+        yield piece
+        await asyncio.sleep(0.01)
+
+
+@pytest.mark.parametrize("pieces", [("Fine. ", "HARM. ", "More. ", "More. "), ("Fine. ", "HARM")])
+async def test_harm_is_noticed_early_or_at_the_end(pieces: tuple[str, ...]) -> None:
+    async def moderate(text: str) -> Concern | None:
+        return Concern.UNSAFE if "HARM" in text else None
+
+    heard: list[str] = []
+
+    async def listen() -> None:
+        async for piece in watch(_say(*pieces), moderate):
+            heard.append(piece)
+
+    with pytest.raises(UnsafeReplyError):
+        await listen()
+    assert heard == ["Fine. ", pieces[1]]

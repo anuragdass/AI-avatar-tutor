@@ -7,5 +7,5 @@ router = APIRouter(tags=["health"])
 
 @router.get("/health")
 async def health(services: ServicesDep) -> dict[str, str]:
-    await services.repository.ping()
+    await services.ping()
     return {"status": "ok"}

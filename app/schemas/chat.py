@@ -1,23 +1,18 @@
 import base64
 import binascii
 from typing import Literal, Self
+from uuid import UUID, uuid4
 
 from pydantic import BaseModel, Field, model_validator
+
+from app.schemas.sessions import SourceRead
+from app.schemas.text import Spoken
 
 MAX_IMAGE_BASE64_CHARS = 3_000_000
 _IMAGE_SIGNATURES = {
     "image/jpeg": b"\xff\xd8\xff",
     "image/png": b"\x89PNG\r\n\x1a\n",
 }
-
-
-class ChatMessage(BaseModel):
-    role: Literal["user", "assistant"]
-    content: str = Field(min_length=1, max_length=8000)
-    interrupted: bool = Field(
-        default=False,
-        description="Set on a tutor message the user cut off. Send only the part that was spoken.",
-    )
 
 
 class CameraFrame(BaseModel):
@@ -37,26 +32,33 @@ class CameraFrame(BaseModel):
         return self
 
 
-class ChatRequest(BaseModel):
-    """An empty `messages` list asks the tutor to open the session."""
+class MessageCreate(BaseModel):
+    """What the user says next. Without `content`, the tutor opens a new session."""
 
+    id: UUID = Field(
+        default_factory=uuid4,
+        description="Choose one per message. Sending the newest message again with the same ID "
+        "replaces its reply, so a retry is safe.",
+    )
+    content: Spoken | None = None
     model: str | None = Field(
         default=None, description="An id from GET /models. Defaults to the server's default model"
     )
-    messages: list[ChatMessage] = Field(default_factory=list, max_length=2000)
     image: CameraFrame | None = None
 
     @model_validator(mode="after")
-    def _check_last_message(self) -> Self:
-        if self.messages and self.messages[-1].role != "user":
-            raise ValueError("the last message must come from the user")
+    def _check_image(self) -> Self:
+        if self.image and self.content is None:
+            raise ValueError("an image needs content")
         return self
 
 
-class Source(BaseModel):
-    document_id: str
-    filename: str
-    location: str | None = Field(description="For example 'page 4', 'slide 2' or '12:30'")
+class StartedEvent(BaseModel):
+    type: Literal["started"] = "started"
+    message_id: UUID = Field(description="The tutor's message")
+
+
+class Source(SourceRead):
     excerpt: str
 
 
@@ -80,4 +82,4 @@ class ErrorEvent(BaseModel):
     message: str
 
 
-ChatEvent = SourcesEvent | TokenEvent | DoneEvent | ErrorEvent
+ChatEvent = StartedEvent | SourcesEvent | TokenEvent | DoneEvent | ErrorEvent

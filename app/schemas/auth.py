@@ -1,4 +1,5 @@
 from typing import Annotated
+from uuid import UUID
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field
 
@@ -18,6 +19,10 @@ class LoginRequest(EmailRequest):
     password: str = Field(min_length=1, max_length=128)
 
 
+class PasswordRequest(BaseModel):
+    password: str = Field(min_length=1, max_length=128)
+
+
 class TokenRequest(BaseModel):
     token: str = Field(min_length=1, max_length=128)
 
@@ -29,7 +34,7 @@ class ResetPasswordRequest(TokenRequest):
 class UserRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
-    id: str
+    id: UUID
     email: str
 
 

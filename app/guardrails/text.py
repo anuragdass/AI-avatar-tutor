@@ -7,6 +7,7 @@ tools, so its detectors are used directly.
 import hashlib
 import re
 from collections.abc import Callable, Sequence
+from uuid import UUID
 
 from langchain.agents.middleware.pii import PIIMatch, detect_credit_card, detect_email
 
@@ -18,7 +19,7 @@ _INVISIBLE = re.compile(
     "[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00ad\u200b\u200e\u200f\u202a-\u202e"
     "\u2060-\u206f\ufeff\U000e0000-\U000e007f]"
 )
-_TAG = re.compile(r"<(?=/?\s*(?:material|files)\b)", re.IGNORECASE)
+_TAG = re.compile(r"<(?=/?\s*(?:material|files|summary|transcript)\b)", re.IGNORECASE)
 
 
 def _pattern(kind: str, pattern: str) -> Detector:
@@ -62,9 +63,9 @@ def clean(text: str, detectors: Sequence[Detector]) -> str:
     return text
 
 
-def user_tag(user_id: str) -> str:
+def user_tag(user_id: UUID) -> str:
     """Stands for a user in requests to AI providers."""
-    return hashlib.sha256(user_id.encode()).hexdigest()
+    return hashlib.sha256(str(user_id).encode()).hexdigest()
 
 
 def enclose(tag: str, text: str) -> str:

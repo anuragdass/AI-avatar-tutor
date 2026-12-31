@@ -1,4 +1,5 @@
 from datetime import datetime
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
@@ -8,7 +9,8 @@ from app.db.models import DocumentKind, DocumentStatus
 class DocumentRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
-    id: str
+    id: UUID
+    space_id: UUID
     filename: str
     kind: DocumentKind
     size_bytes: int

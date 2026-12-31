@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from pydantic import SecretStr
 
 from app.providers.base import SessionProvider, unexpected_reply
-from app.schemas.sessions import ElevenLabsConnection
+from app.schemas.connections import ElevenLabsConnection
 
 _TOKEN_LIFETIME = timedelta(minutes=15)  # fixed by ElevenLabs
 

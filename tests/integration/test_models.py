@@ -3,11 +3,8 @@ from typing import Any
 import httpx
 import pytest
 
-from tests.conftest import Upload
+from tests.conftest import Upload, ask
 from tests.fakes import FakeAI
-
-CHAT = "/api/v1/chat/stream"
-HELLO = [{"role": "user", "content": "Hi"}]
 
 
 async def test_lists_models_by_provider(client: httpx.AsyncClient) -> None:
@@ -21,16 +18,20 @@ async def test_lists_models_by_provider(client: httpx.AsyncClient) -> None:
 
 @pytest.mark.parametrize("model", ["openai:old", "anthropic:new", None])
 async def test_uses_the_chosen_model(
-    client: httpx.AsyncClient, upload: Upload, ai: FakeAI, model: str | None
+    client: httpx.AsyncClient, session: str, upload: Upload, ai: FakeAI, model: str | None
 ) -> None:
     await upload("rocks.txt", b"Volcanoes erupt")
-    await client.post(CHAT, json={"messages": HELLO, "model": model})
+    await ask(client, session, "Hi", model=model)
     assert ai.model.requested_models[-1] == (model or "openai:gpt-6.1-terra")
 
 
 @pytest.mark.parametrize("model", ["new", "openai:nope", "google:new", "nobody:new", ":"])
-async def test_refuses_models_that_are_not_offered(client: httpx.AsyncClient, model: str) -> None:
-    response = await client.post(CHAT, json={"messages": HELLO, "model": model})
+async def test_refuses_models_that_are_not_offered(
+    client: httpx.AsyncClient, session: str, model: str
+) -> None:
+    response = await client.post(
+        f"/api/v1/sessions/{session}/messages", json={"content": "Hi", "model": model}
+    )
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "unknown_model"
 
@@ -41,11 +42,10 @@ class TestWhenOneProviderIsDown:
         ai.llms[0].list_error = RuntimeError("secret detail")
         return ai
 
-    async def test_the_rest_still_work(self, client: httpx.AsyncClient) -> None:
+    async def test_the_rest_still_work(self, client: httpx.AsyncClient, session: str) -> None:
         body: dict[str, Any] = (await client.get("/api/v1/models")).json()
         openai, anthropic, _ = body["providers"]
         assert openai["models"] == []
         assert len(anthropic["models"]) == 2
         # The default needs no list.
-        response = await client.post(CHAT, json={"messages": HELLO})
-        assert response.status_code == 200
+        assert (await ask(client, session, "Hi"))[-1]["type"] == "done"

@@ -13,7 +13,7 @@ from pydantic import SecretStr
 
 from app.core.config import Settings
 from app.core.errors import ProviderError
-from app.schemas.sessions import Connection
+from app.schemas.connections import Connection
 
 logger = logging.getLogger(__name__)
 

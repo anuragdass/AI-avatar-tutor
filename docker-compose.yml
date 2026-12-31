@@ -6,7 +6,8 @@ x-app: &app
   env_file: .env
   environment:
     REDIS_URL: redis://redis:6379/0
-    CHROMA_HOST: chroma
+    # Use only letters and digits in the password, because it is part of an address.
+    DATABASE_URL: postgresql+psycopg://tutor:${POSTGRES_PASSWORD:-tutor}@postgres:5432/tutor
   volumes:
     - tutor-data:/data
   cap_drop: [ALL]
@@ -33,7 +34,7 @@ services:
     depends_on:
       redis:
         condition: service_healthy
-      chroma:
+      postgres:
         condition: service_healthy
 
   # Makes uploaded files searchable.
@@ -41,7 +42,7 @@ services:
     <<: *worker
     command: celery -A app.jobs.worker worker -Q documents -c ${DOCUMENT_WORKERS:-2} -l INFO
 
-  # Emails and scheduled jobs, so they never wait behind a long video.
+  # Emails, session summaries and scheduled jobs, so they never wait behind a long video.
   quick-worker:
     <<: *worker
     command: celery -A app.jobs.worker worker -Q quick -c 1 -l INFO
@@ -61,13 +62,19 @@ services:
       interval: 5s
     restart: unless-stopped
 
-  chroma:
-    image: chromadb/chroma:1.5.9  # keep the same as in uv.lock
+  # Accounts, sessions and the search index.
+  postgres:
+    image: &postgres-image ai-avatar-tutor-postgres
+    build: &postgres-build docker/postgres
+    environment:
+      POSTGRES_USER: tutor
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tutor}
     volumes:
-      - chroma-data:/data
-    healthcheck:
-      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/localhost/8000"]
-      interval: 5s
+      - postgres-data:/var/lib/postgresql
+    healthcheck: &postgres-healthcheck
+      # Over TCP, because the first start runs a temporary server that has none.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "tutor"]
+      interval: 2s
     restart: unless-stopped
 
   test:
@@ -75,9 +82,37 @@ services:
       context: .
       target: dev
     profiles: [test]
+    environment:
+      DATABASE_URL: postgresql+psycopg://tutor:tutor@test-postgres:5432/tutor
+      TEST_REDIS_URL: redis://test-redis:6379/0
     volumes:
       - .:/srv
+    depends_on:
+      test-postgres:
+        condition: service_healthy
+      test-redis:
+        condition: service_healthy
+
+  # Kept in memory and apart from the real data.
+  test-postgres:
+    image: *postgres-image
+    build: *postgres-build
+    profiles: [test]
+    command: postgres -c fsync=off -c max_connections=200
+    environment:
+      POSTGRES_USER: tutor
+      POSTGRES_PASSWORD: tutor
+    tmpfs: [/var/lib/postgresql]
+    healthcheck: *postgres-healthcheck
+
+  test-redis:
+    image: redis:8-alpine
+    profiles: [test]
+    command: redis-server --save "" --appendonly no
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
 
 volumes:
   tutor-data:
-  chroma-data:
+  postgres-data:

@@ -1,10 +1,20 @@
+from collections.abc import Sequence
 from datetime import datetime
+from uuid import UUID
 
 from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.db.models import EmailToken, TokenPurpose, User, UserSession, utc_now
+from app.db.models import (
+    DocumentRecord,
+    EmailToken,
+    Space,
+    TokenPurpose,
+    User,
+    UserSession,
+    utc_now,
+)
 
 
 class AccountRepository:
@@ -28,13 +38,25 @@ class AccountRepository:
             user: User | None = await session.scalar(select(User).where(User.email == email))
             return user
 
-    async def set_password_hash(self, user_id: str, password_hash: str) -> None:
+    async def set_password_hash(self, user_id: UUID, password_hash: str) -> None:
         async with self._sessions.begin() as session:
             await session.execute(
                 update(User).where(User.id == user_id).values(password_hash=password_hash)
             )
 
-    async def add_session(self, token_hash: str, user_id: str, expires_at: datetime) -> None:
+    async def delete_user(self, user_id: UUID) -> Sequence[str]:
+        """Delete the account and everything in it. Return the names of its files on disk."""
+        async with self._sessions.begin() as session:
+            await session.scalar(select(User.id).where(User.id == user_id).with_for_update())
+            stored_names = (
+                await session.scalars(
+                    select(DocumentRecord.stored_name).join(Space).where(Space.user_id == user_id)
+                )
+            ).all()
+            await session.execute(delete(User).where(User.id == user_id))
+            return stored_names
+
+    async def add_session(self, token_hash: str, user_id: UUID, expires_at: datetime) -> None:
         async with self._sessions.begin() as session:
             session.add(UserSession(token_hash=token_hash, user_id=user_id, expires_at=expires_at))
 
@@ -58,7 +80,7 @@ class AccountRepository:
             await session.execute(delete(UserSession).where(UserSession.token_hash == token_hash))
 
     async def replace_email_token(
-        self, token_hash: str, user_id: str, purpose: TokenPurpose, expires_at: datetime
+        self, token_hash: str, user_id: UUID, purpose: TokenPurpose, expires_at: datetime
     ) -> None:
         """Only the newest link of each kind works."""
         async with self._sessions.begin() as session:
@@ -98,9 +120,9 @@ class AccountRepository:
             return user
 
 
-async def _use_token(session: AsyncSession, token_hash: str, purpose: TokenPurpose) -> str | None:
+async def _use_token(session: AsyncSession, token_hash: str, purpose: TokenPurpose) -> UUID | None:
     """Delete the token while reading it, so it can never be used twice."""
-    user_id: str | None = await session.scalar(
+    user_id: UUID | None = await session.scalar(
         delete(EmailToken)
         .where(
             EmailToken.token_hash == token_hash,

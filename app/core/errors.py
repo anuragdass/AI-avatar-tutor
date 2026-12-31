@@ -33,6 +33,13 @@ class InvalidCredentialsError(AppError):
     code = "invalid_credentials"
 
 
+class WrongPasswordError(AppError):
+    """Not a 401: the user is signed in, and the web app would send them to sign in again."""
+
+    status_code = 403
+    code = "wrong_password"
+
+
 class EmailNotVerifiedError(AppError):
     status_code = 403
     code = "email_not_verified"
@@ -62,6 +69,41 @@ class RateLimitedError(AppError):
         self.headers = {"Retry-After": str(retry_after)}
 
 
+class SpaceNotFoundError(AppError):
+    status_code = 404
+    code = "space_not_found"
+
+
+class SessionNotFoundError(AppError):
+    status_code = 404
+    code = "session_not_found"
+
+
+class MessageNotFoundError(AppError):
+    status_code = 404
+    code = "message_not_found"
+
+
+class SessionBusyError(AppError):
+    status_code = 409
+    code = "session_busy"
+
+
+class LocksUnavailableError(AppError):
+    status_code = 503
+    code = "locks_unavailable"
+
+
+class SessionAlreadyStartedError(AppError):
+    status_code = 409
+    code = "session_already_started"
+
+
+class MessageConflictError(AppError):
+    status_code = 409
+    code = "message_conflict"
+
+
 class DocumentNotFoundError(AppError):
     status_code = 404
     code = "document_not_found"
@@ -70,6 +112,11 @@ class DocumentNotFoundError(AppError):
 class UnsupportedFileError(AppError):
     status_code = 415
     code = "unsupported_file_type"
+
+
+class StorageFullError(AppError):
+    status_code = 413
+    code = "storage_full"
 
 
 class EmptyFileError(AppError):

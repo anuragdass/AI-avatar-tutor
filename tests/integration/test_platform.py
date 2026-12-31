@@ -1,6 +1,6 @@
 """Health, host checks and migrations."""
 
-from pathlib import Path
+from collections.abc import Callable
 
 import httpx
 import pytest
@@ -13,12 +13,14 @@ async def test_health(client: httpx.AsyncClient) -> None:
 
 
 async def test_other_host_names_are_refused(client: httpx.AsyncClient) -> None:
-    response = await client.get("/api/v1/documents", headers={"Host": "evil.example"})
+    response = await client.get("/api/v1/spaces", headers={"Host": "evil.example"})
     assert response.status_code == 400
 
 
-def test_migrations_match_the_models(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+def test_migrations_match_the_models(
+    new_database: Callable[[str], str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", new_database("migrations"))
     config = Config("alembic.ini")
     command.upgrade(config, "head")
     command.check(config)

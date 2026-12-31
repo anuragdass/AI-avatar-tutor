@@ -4,8 +4,11 @@ import asyncio
 import hashlib
 import math
 import re
-from collections.abc import AsyncIterator
+from collections import defaultdict
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
+from uuid import UUID
 
 from langchain_core.embeddings import Embeddings
 from langchain_core.language_models import BaseChatModel
@@ -16,23 +19,22 @@ from pydantic import Field, SecretStr
 
 from app.auth.emails import AccountEmail
 from app.auth.mailer import Email
-from app.core.config import LLMProviderName
+from app.core.config import EMBEDDING_DIMENSIONS, LLMProviderName
+from app.core.errors import SessionBusyError
 from app.dependencies import WorkerServices
 from app.guardrails.moderation import Concern
 from app.llm.base import ListedModel, LLMProvider
 from app.rag.clients import AIClients
 from app.services.chat import TurnPlan
 
-_DIMENSIONS = 512
-
 
 class WordEmbeddings(Embeddings):
     """Texts are similar when they share words of four letters or more."""
 
     def embed_query(self, text: str) -> list[float]:
-        vector = [0.0] * _DIMENSIONS
+        vector = [0.0] * EMBEDDING_DIMENSIONS
         for word in re.findall(r"[a-z]{4,}", text.lower()):
-            vector[int(hashlib.sha256(word.encode()).hexdigest(), 16) % _DIMENSIONS] += 1
+            vector[int(hashlib.sha256(word.encode()).hexdigest(), 16) % EMBEDDING_DIMENSIONS] += 1
         length = math.sqrt(sum(value * value for value in vector))
         return [value / length for value in vector] if length else [1.0, *vector[1:]]
 
@@ -43,13 +45,15 @@ class WordEmbeddings(Embeddings):
 class FakeChatModel(BaseChatModel):
     """Returns what the test sets, and records what it was sent."""
 
-    plan: TurnPlan = TurnPlan(action="converse", search_query="")
+    plan_error: Exception | None = None
+    plan: TurnPlan = TurnPlan(action="converse", search_query="", language="English")
     reply: str = "Hello there learner"
     error: Exception | None = None
     token_delay: float = 0
     requested_models: list[str] = Field(default_factory=list)
     plan_inputs: list[list[BaseMessage]] = Field(default_factory=list)
     reply_inputs: list[list[BaseMessage]] = Field(default_factory=list)
+    invoke_inputs: list[list[BaseMessage]] = Field(default_factory=list)
     stream_closed: Any = None
 
     @property
@@ -57,6 +61,7 @@ class FakeChatModel(BaseChatModel):
         return "fake"
 
     def _generate(self, messages: list[BaseMessage], *_: Any, **__: Any) -> ChatResult:
+        self.invoke_inputs.append(messages)
         if self.error:
             raise self.error
         return ChatResult(generations=[ChatGeneration(message=AIMessage(self.reply))])
@@ -65,12 +70,13 @@ class FakeChatModel(BaseChatModel):
         self, messages: list[BaseMessage], *_: Any, **__: Any
     ) -> AsyncIterator[ChatGenerationChunk]:
         self.reply_inputs.append(messages)
+        delay = self.token_delay
         if self.error:
             raise self.error
         try:
             for word in re.findall(r"\S+\s*", self.reply) or [""]:
                 yield ChatGenerationChunk(message=AIMessageChunk(content=word))
-                await asyncio.sleep(self.token_delay)
+                await asyncio.sleep(delay)
         finally:
             if self.stream_closed:
                 self.stream_closed.set()
@@ -78,6 +84,8 @@ class FakeChatModel(BaseChatModel):
     def with_structured_output(self, schema: Any, **_: Any) -> Runnable[Any, Any]:
         def plan(messages: list[BaseMessage]) -> TurnPlan:
             self.plan_inputs.append(messages)
+            if self.plan_error:
+                raise self.plan_error
             return self.plan
 
         return RunnableLambda(plan)
@@ -88,6 +96,7 @@ class FakeLLMProvider(LLMProvider):
         super().__init__(SecretStr(key), "")
         self.name, self.label = name, name.title()  # type: ignore[misc]
         self.list_error: Exception | None = None
+        self.answers_in_parallel = True
         self._model = model
 
     async def list_models(self) -> list[ListedModel]:
@@ -136,15 +145,38 @@ class FakeCache:
         self.saved[name] = value
 
 
+class FakeLocks:
+    """Works like the real ones within one process, but never waits long."""
+
+    def __init__(self) -> None:
+        self._locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+
+    @asynccontextmanager
+    async def hold(self, name: str) -> AsyncGenerator[None]:
+        lock = self._locks[name]
+        try:
+            await asyncio.wait_for(lock.acquire(), timeout=1)
+        except TimeoutError:
+            raise SessionBusyError("busy") from None
+        try:
+            yield
+        finally:
+            lock.release()
+
+
 class FakeJobs:
     """Runs each job at once instead of queueing it."""
 
     worker: WorkerServices
     is_down = False
 
-    async def process_document(self, document_id: str) -> None:
+    async def process_document(self, document_id: UUID) -> None:
         if not self.is_down:
             await self.worker.ingestion.process(document_id)
+
+    async def summarize_session(self, session_id: UUID) -> None:
+        if not self.is_down:
+            await self.worker.summarizer.summarize(session_id)
 
     async def send_account_email(self, kind: AccountEmail, address: str) -> None:
         await self.worker.account_mailer.send(kind, address)

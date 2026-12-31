@@ -3,6 +3,7 @@
 import asyncio
 import logging
 from typing import Protocol
+from uuid import UUID
 
 from celery import Celery
 from kombu.exceptions import OperationalError
@@ -18,6 +19,7 @@ SEND_ACCOUNT_EMAIL = "send_account_email"
 RECOVER_DOCUMENTS = "recover_documents"
 REFRESH_MODELS = "refresh_models"
 DELETE_EXPIRED = "delete_expired"
+SUMMARIZE_SESSION = "summarize_session"
 
 DOCUMENTS_QUEUE = "documents"
 QUICK_QUEUE = "quick"  # so an email never waits behind a long video
@@ -27,7 +29,9 @@ _MINUTE, _HOUR = 60, 60 * 60
 
 
 class JobQueue(Protocol):
-    async def process_document(self, document_id: str) -> None: ...
+    async def process_document(self, document_id: UUID) -> None: ...
+
+    async def summarize_session(self, session_id: UUID) -> None: ...
 
     async def send_account_email(self, kind: AccountEmail, address: str) -> None: ...
 
@@ -66,12 +70,19 @@ class CeleryJobQueue:
     def __init__(self, celery: Celery) -> None:
         self._celery = celery
 
-    async def process_document(self, document_id: str) -> None:
+    async def process_document(self, document_id: UUID) -> None:
         try:
-            await self._send(PROCESS_DOCUMENT, document_id)
+            await self._send(PROCESS_DOCUMENT, str(document_id))
         except OperationalError:
             # The file is stored as pending, so the recovery job will find it.
             logger.exception("Could not queue document %s", document_id)
+
+    async def summarize_session(self, session_id: UUID) -> None:
+        try:
+            await self._send(SUMMARIZE_SESSION, str(session_id))
+        except OperationalError:
+            # The messages stay in full until then, and the next turn asks again.
+            logger.exception("Could not queue a summary of session %s", session_id)
 
     async def send_account_email(self, kind: AccountEmail, address: str) -> None:
         try:

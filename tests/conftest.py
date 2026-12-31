@@ -1,21 +1,21 @@
 import json
-from collections.abc import AsyncIterator, Awaitable, Callable
+import os
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
-import chromadb
 import httpx
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import create_engine
+from sqlalchemy import Engine, create_engine, make_url, text
 
 from app.core.config import Settings
-from app.db.models import Base
+from app.db.models import REQUIRED_EXTENSIONS, Base
 from app.dependencies import External, WorkerServices, run_worker_services
 from app.llm.catalog import ModelListError
 from app.main import create_app
-from tests.fakes import FakeAI, FakeCache, FakeJobs, FakeMailer
+from tests.fakes import FakeAI, FakeCache, FakeJobs, FakeLocks, FakeMailer
 
 ProviderHandler = Callable[[httpx.Request], httpx.Response]
 # Tests must not depend on, or use the keys in, the developer's own .env.
@@ -26,8 +26,37 @@ PASSWORD = "correct horse battery"
 Upload = Callable[..., Awaitable[dict[str, Any]]]
 
 
+@pytest.fixture(scope="session")
+def new_database() -> Iterator[Callable[[str], str]]:
+    """Creates empty databases, named after the test process so that they never clash."""
+    server = make_url(os.environ["DATABASE_URL"])
+    engine = create_engine(server, isolation_level="AUTOCOMMIT")
+
+    def create(name: str) -> str:
+        name = f"{name}_{os.getenv('PYTEST_XDIST_WORKER', 'main')}"
+        with engine.connect() as connection:
+            connection.execute(text(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)"))
+            connection.execute(text(f"CREATE DATABASE {name} TEMPLATE template0"))
+        return server.set(database=name).render_as_string(hide_password=False)
+
+    yield create
+    engine.dispose()
+
+
+@pytest.fixture(scope="session")
+def database_url(new_database: Callable[[str], str]) -> str:
+    url = new_database("test")
+    engine = create_engine(url)
+    with engine.begin() as connection:
+        for extension in REQUIRED_EXTENSIONS:
+            connection.execute(text(f"CREATE EXTENSION {extension}"))
+        Base.metadata.create_all(connection)
+    engine.dispose()
+    return url
+
+
 @pytest.fixture
-def settings(tmp_path: Path) -> Settings:
+def settings(tmp_path: Path, database_url: str) -> Settings:
     return Settings.model_validate(
         {
             "debug": True,
@@ -36,6 +65,7 @@ def settings(tmp_path: Path) -> Settings:
             "anam_api_key": "anam-secret-key",
             "liveavatar_api_key": "liveavatar-secret-key",
             "data_dir": tmp_path,
+            "database_url": database_url,
         }
     )
 
@@ -51,9 +81,12 @@ def provider_handler() -> ProviderHandler:
 
 
 @pytest.fixture
-def database(settings: Settings) -> None:
-    engine = create_engine(f"sqlite:///{settings.database_path}")
-    Base.metadata.create_all(engine)
+def database(database_url: str) -> Iterator[Engine]:
+    """Empty. Everything belongs to a user, so removing the users removes it all."""
+    engine = create_engine(database_url)
+    with engine.begin() as connection:
+        connection.execute(text("DELETE FROM users"))
+    yield engine
     engine.dispose()
 
 
@@ -74,15 +107,15 @@ def external(
     return External(
         ai=ai.clients(),
         http=httpx.AsyncClient(transport=httpx.MockTransport(lambda r: provider_handler(r))),
-        vectors=chromadb.PersistentClient(settings.data_dir / "vectors"),
         cache=FakeCache(),
+        locks=FakeLocks(),
         jobs=jobs,
     )
 
 
 @pytest.fixture
 async def worker(
-    settings: Settings, external: External, mailer: FakeMailer, jobs: FakeJobs, database: None
+    settings: Settings, external: External, mailer: FakeMailer, jobs: FakeJobs, database: Engine
 ) -> AsyncIterator[WorkerServices]:
     """The background worker's services, with the model lists already loaded."""
     async with run_worker_services(settings, external, mailer) as services:
@@ -121,11 +154,35 @@ async def anonymous(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
         yield client
 
 
+async def create_space(client: httpx.AsyncClient, name: str = "Rocks") -> str:
+    response = await client.post("/api/v1/spaces", json={"name": name})
+    assert response.status_code == 201, response.text
+    return str(response.json()["id"])
+
+
+async def create_session(client: httpx.AsyncClient, space: str) -> str:
+    response = await client.post(f"/api/v1/spaces/{space}/sessions", json={})
+    assert response.status_code == 201, response.text
+    return str(response.json()["id"])
+
+
 @pytest.fixture
-def upload(client: httpx.AsyncClient) -> Upload:
-    async def _upload(filename: str, content: bytes) -> dict[str, Any]:
+async def space(client: httpx.AsyncClient) -> str:
+    return await create_space(client)
+
+
+@pytest.fixture
+async def session(client: httpx.AsyncClient, space: str) -> str:
+    return await create_session(client, space)
+
+
+@pytest.fixture
+def upload(client: httpx.AsyncClient, space: str) -> Upload:
+    async def _upload(filename: str, content: bytes, space: str = space) -> dict[str, Any]:
         """Upload a file, which is processed at once, and return the document."""
-        response = await client.post("/api/v1/documents", files={"file": (filename, content)})
+        response = await client.post(
+            f"/api/v1/spaces/{space}/documents", files={"file": (filename, content)}
+        )
         assert response.status_code == 202, response.text
         document = await client.get(f"/api/v1/documents/{response.json()['id']}")
         result: dict[str, Any] = document.json()
@@ -134,12 +191,35 @@ def upload(client: httpx.AsyncClient) -> Upload:
     return _upload
 
 
+def count_rows(database: Engine, table: str) -> int:
+    with database.connect() as connection:
+        count: int = connection.execute(text(f"SELECT count(*) FROM {table}")).scalar_one()  # noqa: S608
+        return count
+
+
 def parse_events(body: str) -> list[dict[str, Any]]:
     return [
         json.loads(line.removeprefix("data: "))
         for line in body.splitlines()
         if line.startswith("data: ")
     ]
+
+
+async def ask(
+    client: httpx.AsyncClient, session: str, content: str | None = None, **extra: Any
+) -> list[dict[str, Any]]:
+    """Send a message, or without one, ask the tutor to open the session."""
+    body = {"content": content, **extra}
+    response = await client.post(f"/api/v1/sessions/{session}/messages", json=body)
+    assert response.status_code == 200, response.text
+    return parse_events(response.text)
+
+
+def said(ai: FakeAI) -> list[str]:
+    """What the model was last told after its rules, without the note about the language."""
+    texts = [message.text for message in ai.model.reply_inputs[-1][1:]]
+    assert "(Reply in " in texts[-1]
+    return [*texts[:-1], texts[-1].rpartition("\n\n(")[0]]
 
 
 def spoken_text(events: list[dict[str, Any]]) -> str:
