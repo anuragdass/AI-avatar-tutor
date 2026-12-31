@@ -45,7 +45,8 @@ class WordEmbeddings(Embeddings):
 class FakeChatModel(BaseChatModel):
     """Returns what the test sets, and records what it was sent."""
 
-    plan: TurnPlan = TurnPlan(action="converse", search_query="")
+    plan_error: Exception | None = None
+    plan: TurnPlan = TurnPlan(action="converse", search_query="", language="English")
     reply: str = "Hello there learner"
     error: Exception | None = None
     token_delay: float = 0
@@ -83,6 +84,8 @@ class FakeChatModel(BaseChatModel):
     def with_structured_output(self, schema: Any, **_: Any) -> Runnable[Any, Any]:
         def plan(messages: list[BaseMessage]) -> TurnPlan:
             self.plan_inputs.append(messages)
+            if self.plan_error:
+                raise self.plan_error
             return self.plan
 
         return RunnableLambda(plan)
@@ -93,6 +96,7 @@ class FakeLLMProvider(LLMProvider):
         super().__init__(SecretStr(key), "")
         self.name, self.label = name, name.title()  # type: ignore[misc]
         self.list_error: Exception | None = None
+        self.answers_in_parallel = True
         self._model = model
 
     async def list_models(self) -> list[ListedModel]:

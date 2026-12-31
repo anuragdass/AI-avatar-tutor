@@ -8,16 +8,18 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 from fastapi import FastAPI
+from langchain_core.exceptions import OutputParserException
 from redis.asyncio import Redis
 from sqlalchemy import Engine, text
 
 from app.core.config import Settings
 from app.core.locks import RedisLocks
+from app.rag import prompts
 from app.services.chat import TurnPlan
 from tests.conftest import Upload, ask, count_rows, create_session, said, spoken_text
 from tests.fakes import FakeAI, FakeJobs, WordEmbeddings
 
-ANSWER = TurnPlan(action="answer", search_query="")
+ANSWER = TurnPlan(action="answer", search_query="", language="English")
 
 
 async def messages(client: httpx.AsyncClient, session: str) -> list[dict[str, Any]]:
@@ -101,6 +103,16 @@ class TestSomethingBreaks:
             events = await ask(client, session, "Volcanoes?")
         assert events[-1]["code"] == "chat_failed"
         assert "secret" not in str(events)
+
+    async def test_an_unusable_plan_leads_to_an_answer_from_the_files(
+        self, client: httpx.AsyncClient, session: str, upload: Upload, ai: FakeAI
+    ) -> None:
+        """Small models sometimes return incomplete JSON."""
+        await upload("rocks.txt", b"Volcanoes erupt")
+        ai.model.plan_error = OutputParserException("incomplete")
+        events = await ask(client, session, "Volcanoes?")
+        assert [events[1]["type"], events[-1]["type"]] == ["sources", "done"]
+        assert spoken_text(await ask(client, session, "Football?")) == prompts.NOT_COVERED_REPLY
 
     async def test_redis_is_down(
         self, app: FastAPI, client: httpx.AsyncClient, session: str

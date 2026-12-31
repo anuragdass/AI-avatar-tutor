@@ -218,7 +218,7 @@ async def ask(
 def said(ai: FakeAI) -> list[str]:
     """What the model was last told after its rules, without the note about the language."""
     texts = [message.text for message in ai.model.reply_inputs[-1][1:]]
-    assert "same language" in texts[-1]
+    assert "(Reply in " in texts[-1]
     return [*texts[:-1], texts[-1].rpartition("\n\n(")[0]]
 
 

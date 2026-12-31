@@ -140,6 +140,11 @@ async def test_lists_only_models_that_suit_the_tutor(
     assert [model.id for model in await providers[name].list_models()] == expected
 
 
+def test_only_a_local_model_answers_one_by_one(providers: dict[str, LLMProvider]) -> None:
+    one_by_one = [name for name, p in providers.items() if not p.answers_in_parallel]
+    assert one_by_one == ["ollama"]
+
+
 async def _plan(provider: LLMProvider, model_id: str) -> None:
     planner = provider.create(model_id).with_structured_output(TurnPlan, method="json_schema")
     with pytest.raises(Exception, match="stub"):

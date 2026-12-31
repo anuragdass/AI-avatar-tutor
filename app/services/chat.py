@@ -4,15 +4,16 @@ import asyncio
 import logging
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import aclosing, asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 from uuid import UUID
 
 import anyio
 from langchain_core.documents import Document
+from langchain_core.exceptions import OutputParserException
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from app.core.errors import SessionNotFoundError
 from app.core.locks import Locks
@@ -52,6 +53,10 @@ class TurnPlan(BaseModel):
 
     action: Literal["answer", "overview", "recall", "look", "converse", "decline"]
     search_query: str = Field(description="Empty when the latest message names its topic in full")
+    language: str = Field(
+        description="The language of the latest message, in English, such as Hindi. If the learner "
+        "asks for a reply in another language, that one"
+    )
 
 
 @dataclass
@@ -86,6 +91,7 @@ class _Context:
     history: list[BaseMessage]
     has_image: bool
     is_opening: bool
+    language: str = ""  # known once the message has been routed
 
 
 class ChatService:
@@ -228,9 +234,12 @@ class ChatService:
 
         # Most messages are complete questions about the files, so start answering while the
         # message is still being checked. Nothing is sent before the checks have passed.
-        draft = None if context.has_image else Background(self._answer(context, turn.latest))
+        # A model that takes one request at a time would only be slowed down by this.
+        can_draft = not context.has_image and self._catalog.answers_in_parallel(turn.model_id)
+        draft = Background(self._answer(context, turn.latest)) if can_draft else None
         try:
             plan, concern = await asyncio.gather(self._plan(context), self._moderate(turn.latest))
+            context = replace(context, language=plan.language)
             if concern:
                 refusals = {Concern.SELF_HARM: prompts.SELF_HARM_REPLY}
                 yield TokenEvent(text=refusals.get(concern, prompts.DECLINED_REPLY))
@@ -254,16 +263,19 @@ class ChatService:
 
     async def _plan(self, context: _Context) -> TurnPlan:
         names = "\n".join(document.filename for document in context.documents)
-        plan = await self._router.ainvoke(
-            [
-                SystemMessage(prompts.PLANNER_PROMPT),
-                human_message(enclose("files", clean(names, SENSITIVE))),
-                *_format_memory(context),
-                *context.history,
-            ],
-            **context.router_options,
-        )
-        return TurnPlan.model_validate(plan)
+        messages = [
+            SystemMessage(prompts.PLANNER_PROMPT),
+            human_message(enclose("files", clean(names, SENSITIVE))),
+            *_format_memory(context),
+            *context.history,
+        ]
+        try:
+            plan = await self._router.ainvoke(messages, **context.router_options)
+            return TurnPlan.model_validate(plan)
+        except (OutputParserException, ValidationError):
+            # The safest guess: it says only what the files say.
+            logger.warning("The router returned an unusable plan", exc_info=True)
+            return TurnPlan(action="answer", search_query="", language="")
 
     async def _answer(self, context: _Context, query: str) -> AsyncGenerator[ChatEvent]:
         found = await self._chunks.search(
@@ -313,7 +325,7 @@ class ChatService:
         if context.is_opening or not isinstance(latest, HumanMessage):
             messages += context.history
         else:
-            messages += [*earlier, ask_for_same_language(latest)]
+            messages += [*earlier, ask_for_same_language(latest, context.language)]
 
         async def text() -> AsyncGenerator[str]:
             async for chunk in context.model.astream(messages, **context.model_options):

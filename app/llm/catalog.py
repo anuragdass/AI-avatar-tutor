@@ -80,6 +80,9 @@ class ModelCatalog:
     def create(self, model: str) -> BaseChatModel:
         return self._provider(model).create(model.partition(":")[2])
 
+    def answers_in_parallel(self, model: str) -> bool:
+        return self._provider(model).answers_in_parallel
+
     def user_options(self, model: str, user_id: UUID) -> dict[str, Any]:
         return self._provider(model).user_options(user_tag(user_id))
 

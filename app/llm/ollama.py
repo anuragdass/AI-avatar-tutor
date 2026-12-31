@@ -23,6 +23,7 @@ _KEEP_LOADED = "30m"
 class OllamaProvider(LLMProvider):
     name = LLMProviderName.OLLAMA
     label = "On this computer"
+    answers_in_parallel = False
 
     @property
     def is_configured(self) -> bool:

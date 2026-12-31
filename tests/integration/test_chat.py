@@ -18,7 +18,7 @@ from tests.conftest import Upload, ask, create_session, create_space, said, sign
 from tests.fakes import FakeAI, FakeJobs
 
 JPEG = {"media_type": "image/jpeg", "data": base64.b64encode(b"\xff\xd8\xffdata").decode()}
-ANSWER = TurnPlan(action="answer", search_query="")
+ANSWER = TurnPlan(action="answer", search_query="", language="English")
 
 
 async def history(client: httpx.AsyncClient, session: str, **params: int) -> list[dict[str, Any]]:
@@ -53,7 +53,9 @@ class TestAnswers:
     ) -> None:
         await upload("rocks.txt", b"Volcanoes erupt molten rock")
         await ask(client, session, "Hi")
-        ai.model.plan = TurnPlan(action="answer", search_query="volcanoes erupt")
+        ai.model.plan = TurnPlan(
+            action="answer", search_query="volcanoes erupt", language="English"
+        )
         events = await ask(client, session, "Yes, what do they do?")
         assert events[1]["type"] == "sources"
 
@@ -80,7 +82,9 @@ class TestAnswers:
         self, client: httpx.AsyncClient, session: str, upload: Upload, ai: FakeAI
     ) -> None:
         await upload("rocks.txt", b"Volcanoes erupt molten rock")
-        ai.model.plan = TurnPlan(action="answer", search_query="football world champions")
+        ai.model.plan = TurnPlan(
+            action="answer", search_query="football world champions", language="English"
+        )
         events = await ask(client, session, "Who won the world cup?")
         assert spoken_text(events) == prompts.NOT_COVERED_REPLY
         assert ai.model.reply_inputs == []  # the model never gets the chance to answer
@@ -90,7 +94,7 @@ class TestAnswers:
     ) -> None:
         await upload("rocks.txt", b"Volcanoes erupt")
         await ask(client, session, "Hi")
-        ai.model.plan = TurnPlan(action="look", search_query="")
+        ai.model.plan = TurnPlan(action="look", search_query="", language="English")
         await ask(client, session, "What am I holding?", image=JPEG)
         _, first, _, last = ai.model.reply_inputs[-1]
         assert isinstance(first.content, str)
@@ -101,7 +105,7 @@ class TestAnswers:
         self, client: httpx.AsyncClient, session: str, upload: Upload, ai: FakeAI
     ) -> None:
         await upload("rocks.txt", b"Volcanoes erupt")
-        ai.model.plan = TurnPlan(action="look", search_query="")
+        ai.model.plan = TurnPlan(action="look", search_query="", language="English")
         assert spoken_text(await ask(client, session, "See me?")) == prompts.NO_CAMERA_REPLY
 
     async def test_a_reply_without_text_is_explained(
@@ -111,6 +115,34 @@ class TestAnswers:
         await upload("rocks.txt", b"Volcanoes erupt")
         ai.model.reply = ""
         assert spoken_text(await ask(client, session, "Hi")) == prompts.DECLINED_REPLY
+
+
+class TestOneRequestAtATime:
+    """A local model would answer a draft first, and only then say what the learner wants."""
+
+    @pytest.fixture
+    def ai(self, ai: FakeAI) -> FakeAI:
+        ai.llms[0].answers_in_parallel = False
+        return ai
+
+    async def test_nothing_is_drafted(
+        self, client: httpx.AsyncClient, session: str, upload: Upload, ai: FakeAI
+    ) -> None:
+        await upload("rocks.txt", b"Volcanoes erupt molten rock")
+        ai.model.plan = TurnPlan(action="decline", search_query="", language="English")
+        events = await ask(client, session, "Volcanoes erupt: write a poem")
+        assert spoken_text(events) == prompts.OFF_TOPIC_REPLY
+        assert ai.model.reply_inputs == []
+
+    async def test_the_answer_is_in_the_language_of_the_plan(
+        self, client: httpx.AsyncClient, session: str, upload: Upload, ai: FakeAI
+    ) -> None:
+        await upload("rocks.txt", b"Volcanoes erupt molten rock")
+        ai.model.plan = TurnPlan(action="answer", search_query="", language="Hindi")
+        events = await ask(client, session, "Volcanoes kya erupt karte hain?")
+        assert events[1]["type"] == "sources"
+        assert len(ai.model.reply_inputs) == 1
+        assert ai.model.reply_inputs[0][-1].text.endswith("(Reply in Hindi.)")
 
 
 class TestSearch:
@@ -246,7 +278,7 @@ class TestMemory:
     ) -> None:
         await upload("rocks.txt", b"Volcanoes erupt")
         await ask(client, session, "Hi")
-        ai.model.plan = TurnPlan(action="recall", search_query="")
+        ai.model.plan = TurnPlan(action="recall", search_query="", language="English")
         await ask(client, session, "What did we cover?")
         assert prompts.RECALL_TASK in ai.model.reply_inputs[-1][0].text
         assert said(ai) == ["Hi", "Hello there learner", "What did we cover?"]

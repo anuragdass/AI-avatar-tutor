@@ -32,6 +32,8 @@ class ListedModel(NamedTuple):
 class LLMProvider(ABC):
     name: ClassVar[LLMProviderName]
     label: ClassVar[str]
+    # Whether a second request is answered while the first one runs.
+    answers_in_parallel = True
 
     def __init__(self, key: SecretStr | None, base_url: str) -> None:
         self._key = key or SecretStr("")
