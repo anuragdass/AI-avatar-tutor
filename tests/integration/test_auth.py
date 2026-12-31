@@ -5,10 +5,13 @@ from typing import Any
 import httpx
 import pytest
 from fastapi import FastAPI
+from pwdlib import PasswordHash
+from pwdlib.hashers.argon2 import Argon2Hasher
 from sqlalchemy import Engine, text
 
 from app.auth.middleware import PUBLIC_PATHS
 from app.core.config import Settings
+from app.dependencies import WorkerServices
 from tests.conftest import PASSWORD, Upload, ask, count_rows, sign_up
 from tests.fakes import FakeMailer
 
@@ -116,6 +119,30 @@ class TestSignIn:
         assert "$argon2id$" in stored
         assert PASSWORD not in stored
         assert client.cookies["session"] not in stored
+
+
+async def test_expired_sign_ins_are_removed(
+    client: httpx.AsyncClient, worker: WorkerServices, database: Engine
+) -> None:
+    await worker.accounts.delete_expired()
+    assert (await client.get(f"{AUTH}/me")).status_code == 200
+    with database.begin() as connection:
+        connection.execute(text("UPDATE user_sessions SET expires_at = '2020-01-01'"))
+    assert (await client.get(f"{AUTH}/me")).status_code == 401
+    await worker.accounts.delete_expired()
+    assert count_rows(database, "user_sessions") == 0
+
+
+async def test_an_outdated_password_hash_is_replaced(
+    client: httpx.AsyncClient, database: Engine
+) -> None:
+    old = PasswordHash([Argon2Hasher(time_cost=1, memory_cost=1024)]).hash(PASSWORD)
+    with database.begin() as connection:
+        connection.execute(text("UPDATE users SET password_hash = :hash"), {"hash": old})
+    assert (await post(client, "login", **ACCOUNT)).status_code == 200
+    with database.connect() as connection:
+        assert connection.scalar(text("SELECT password_hash FROM users")) != old
+    assert (await post(client, "login", **ACCOUNT)).status_code == 200
 
 
 class TestDeletingAnAccount:
