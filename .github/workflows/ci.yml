@@ -17,5 +17,5 @@ jobs:
         command: [pytest, ruff check ., ruff format --check ., mypy]
     steps:
       - uses: actions/checkout@v4
-      - run: docker compose build test
+      - run: docker compose build test test-postgres
       - run: docker compose run --rm test ${{ matrix.command }}
