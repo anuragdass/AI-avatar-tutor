@@ -47,12 +47,12 @@ Both models together use about 13 GB of memory. On a MacBook with an M1 Pro and 
 starts to answer after about 4 seconds (median in two test sessions). Uploading many long files is
 slow. Any other Ollama model that can read images works too.
 
-Voice and video still need one of their providers, and harm checks are off without an OpenAI key, so
-production requires one.
+Voice sessions work too: TinyASR hears the user, and the browser reads the answers aloud. Video still
+needs one of its providers. Harm checks are off without an OpenAI key, so production requires one.
 
-### Speech recognition for uploads
+### Speech recognition
 
-`TRANSCRIPTION_MODEL=tinyasr` uses TinyASR. The image includes English, Spanish, Italian, Portuguese,
+`TRANSCRIPTION_MODEL=tinyasr` uses TinyASR for uploads and voice sessions. The image includes English, Spanish, Italian, Portuguese,
 Hindi, Marathi and Urdu. For other languages, add their models and build again:
 
 ```sh
@@ -143,13 +143,16 @@ Then, for a conversation:
 2. Create a space with `POST /api/v1/spaces`, upload files to `/api/v1/spaces/{id}/documents`, and
    start a session with `POST /api/v1/spaces/{id}/sessions`. To continue an older session, load its
    history from `GET /api/v1/sessions/{id}/messages`.
-3. `POST /api/v1/tutor/connections` with `{"mode": "audio", "provider": "elevenlabs"}` returns a
+3. For voice without a provider, detect speech in the browser and send each recording as WAV to
+   `POST /api/v1/tutor/transcriptions`. Send the `text` as a message (step 4), and read the reply aloud
+   with the browser's `speechSynthesis`. This uses `TRANSCRIPTION_MODEL`. Or use a provider:
+   `POST /api/v1/tutor/connections` with `{"mode": "audio", "provider": "elevenlabs"}` returns a
    `connection` with short-lived tokens. The browser uses them to connect to that provider directly.
 4. When the user speaks or types, `POST /api/v1/sessions/{id}/messages` with `content`, the chosen
    `model` and a new `id` (a UUID). Send only the new message: the server keeps the history. To
    retry, send the same `id` again. In a new session, leave out `content` to have the tutor open it.
 5. The reply is a stream of server-sent events: `started` with the ID of the tutor's message, `sources`,
-   `token`, then `done` or `error`. On `error`, stop speaking. Speak the text through the connection.
+   `language` (such as `Hindi`, to choose a voice), `token`, then `done` or `error`. On `error`, stop speaking. Speak the text through the connection.
    With OpenAI, send `response.create` with the text as the only `input` message, so that it reads the
    text and nothing else. This is a POST, so read it with `fetch`, not `EventSource`.
 6. When the user interrupts, abort the request, which stops the model, and stop the speech. Then
