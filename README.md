@@ -47,8 +47,8 @@ Both models together use about 13 GB of memory. On a MacBook with an M1 Pro and 
 starts to answer after about 4 seconds (median in two test sessions). Uploading many long files is
 slow. Any other Ollama model that can read images works too.
 
-Voice sessions work too: TinyASR hears the user, and the browser reads the answers aloud. Video still
-needs one of its providers. Harm checks are off without an OpenAI key, so production requires one.
+Voice sessions work too: TinyASR hears the user and Kokoro speaks for the tutor. Video still needs one
+of its providers. Harm checks are off without an OpenAI key, so production requires one.
 
 ### Speech recognition
 
@@ -62,6 +62,13 @@ docker compose build --build-arg TINYASR_MODELS="en-es-it-pt hi-mr-ur fr-de"
 On the same MacBook, inside Docker, it works about 12 times faster than real time. Expect mistakes in
 rare words: in a short test it wrote "glucocene" for "glucose and". A recording in a language without a
 model is refused, not guessed.
+
+### The tutor's voice
+
+[Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) speaks English, Spanish, French, Hindi, Italian and
+Portuguese. It runs inside the API and needs about 400 MB of memory. On the same MacBook, a sentence of 5
+seconds takes about 1 second. Its model is Apache-2.0, but it uses espeak-ng, which is GPL-3.0. Check
+what that means for you before you give the Docker image to others.
 
 ## Local and production
 
@@ -144,8 +151,9 @@ Then, for a conversation:
    start a session with `POST /api/v1/spaces/{id}/sessions`. To continue an older session, load its
    history from `GET /api/v1/sessions/{id}/messages`.
 3. For voice without a provider, detect speech in the browser and send each recording as WAV to
-   `POST /api/v1/tutor/transcriptions`. Send the `text` as a message (step 4), and read the reply aloud
-   with the browser's `speechSynthesis`. This uses `TRANSCRIPTION_MODEL`. Or use a provider:
+   `POST /api/v1/tutor/transcriptions`. Send the `text` as a message (step 4). Get each sentence of
+   the reply as WAV from `POST /api/v1/tutor/speech`, and play it in the page, so that the browser can
+   remove it from what the microphone hears. Transcriptions use `TRANSCRIPTION_MODEL`. Or use a provider:
    `POST /api/v1/tutor/connections` with `{"mode": "audio", "provider": "elevenlabs"}` returns a
    `connection` with short-lived tokens. The browser uses them to connect to that provider directly.
 4. When the user speaks or types, `POST /api/v1/sessions/{id}/messages` with `content`, the chosen
