@@ -23,6 +23,10 @@ class TutorConnectionCreate(BaseModel):
     provider: str | None = Field(default=None, description="Defaults to the mode's default")
 
 
+class TranscriptionRead(BaseModel):
+    text: str = Field(description="Empty when nobody spoke")
+
+
 class OpenAIConnection(BaseModel):
     provider: Literal["openai"] = "openai"
     token: str

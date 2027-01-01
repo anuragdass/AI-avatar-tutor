@@ -16,6 +16,7 @@ class UsageLimits:
         )
         self._uploads = RateLimiter(settings.uploads_per_hour, _HOUR)
         self._connections = RateLimiter(settings.tutor_connections_per_hour, _HOUR)
+        self._transcriptions = RateLimiter(settings.transcriptions_per_hour, _HOUR)
 
     def count_turn(self, user_id: UUID) -> None:
         for limiter in self._turns:
@@ -26,3 +27,6 @@ class UsageLimits:
 
     def count_connection(self, user_id: UUID) -> None:
         self._connections.hit(str(user_id))
+
+    def count_transcription(self, user_id: UUID) -> None:
+        self._transcriptions.hit(str(user_id))

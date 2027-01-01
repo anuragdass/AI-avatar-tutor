@@ -1,4 +1,4 @@
-# Speech recognition for uploads: https://github.com/dkaraush/tinyasr (Apache-2.0)
+# Speech recognition for uploads and voice sessions: https://github.com/dkaraush/tinyasr (Apache-2.0)
 FROM rust:1-slim-trixie AS tinyasr
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git
 WORKDIR /src

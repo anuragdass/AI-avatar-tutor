@@ -1,7 +1,12 @@
-from fastapi import APIRouter, Response, status
+from fastapi import APIRouter, Response, UploadFile, status
 
 from app.dependencies import CurrentUser, ServicesDep
-from app.schemas.connections import TutorConnection, TutorConnectionCreate, TutorModeRead
+from app.schemas.connections import (
+    TranscriptionRead,
+    TutorConnection,
+    TutorConnectionCreate,
+    TutorModeRead,
+)
 
 router = APIRouter(prefix="/tutor", tags=["tutor"])
 
@@ -20,3 +25,16 @@ async def create_connection(
     services.limits.count_connection(user.id)
     response.headers["Cache-Control"] = "no-store"
     return await services.connections.create(user.id, request.mode, request.provider)
+
+
+@router.post("/transcriptions")
+async def transcribe(
+    file: UploadFile, response: Response, user: CurrentUser, services: ServicesDep
+) -> TranscriptionRead:
+    """Turn a short WAV recording into text, for a voice session without a voice provider.
+
+    The recording is not stored. Send the text as a message to get the tutor's answer.
+    """
+    services.limits.count_transcription(user.id)
+    response.headers["Cache-Control"] = "no-store"
+    return TranscriptionRead(text=await services.hearing.transcribe(await file.read()))

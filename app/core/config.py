@@ -73,7 +73,8 @@ class Settings(BaseSettings):
     # OpenAI or Ollama. After changing the embedding model, a scheduled job processes all files
     # again, because only vectors from the same model can be compared.
     embedding_model: str = "openai:text-embedding-3-small"
-    # OpenAI, Ollama, or "tinyasr", which runs inside the document worker. See app/rag/tinyasr.py.
+    # Hears uploads and voice sessions. OpenAI, Ollama, or "tinyasr", which runs on this computer:
+    # see app/rag/tinyasr.py.
     transcription_model: str = "openai:gpt-transcribe"
     tinyasr_dir: Path = Path("/opt/tinyasr")
 
@@ -111,6 +112,7 @@ class Settings(BaseSettings):
     chat_turns_per_day: int = Field(default=1000, gt=0)
     uploads_per_hour: int = Field(default=30, gt=0)
     tutor_connections_per_hour: int = Field(default=30, gt=0)
+    transcriptions_per_hour: int = Field(default=600, gt=0)
 
     max_upload_mb: int = Field(default=500, gt=0)
     max_storage_mb_per_user: int = Field(default=5_000, gt=0)

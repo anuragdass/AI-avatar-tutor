@@ -121,6 +121,16 @@ async def extract_audio(path: Path, segment: Segment) -> bytes:
     return stdout
 
 
+async def encode_speech(recording_wav: bytes, *, longest: int) -> bytes:
+    """Turn what a browser recorded into the format of `extract_audio`."""
+    stdout, _ = await _run(
+        "ffmpeg", "-v", "error", "-f", "wav", "-t", str(longest), "-i", "pipe:0",
+        "-vn", "-ac", "1", "-ar", "16000", "-b:a", "48k", "-f", "mp3", "-",
+        stdin=recording_wav,
+    )  # fmt: skip
+    return stdout
+
+
 async def decode_samples(audio_mp3: bytes) -> bytes:
     """Turn audio made by `extract_audio` into 16 kHz mono 32-bit float samples."""
     stdout, _ = await _run(
