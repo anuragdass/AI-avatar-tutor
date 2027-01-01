@@ -145,6 +145,42 @@ class TestOneRequestAtATime:
         assert ai.model.reply_inputs[0][-1].text.endswith("(Reply in Hindi.)")
 
 
+class TestLanguage:
+    """A voice has to know the language before it starts to read."""
+
+    @pytest.fixture(params=[True, False])
+    def ai(self, ai: FakeAI, request: pytest.FixtureRequest) -> FakeAI:
+        ai.llms[0].answers_in_parallel = request.param
+        return ai
+
+    async def test_comes_before_the_first_word(
+        self, client: httpx.AsyncClient, session: str, upload: Upload, ai: FakeAI
+    ) -> None:
+        await upload("rocks.txt", b"Volcanoes erupt molten rock")
+        for action in ("answer", "overview", "converse"):
+            ai.model.plan = TurnPlan(action=action, search_query="", language="Hindi")
+            events = await ask(client, session, "Volcanoes kya erupt karte hain?")
+            types = [event["type"] for event in events]
+            assert types.count("language") == 1
+            assert types.index("language") == types.index("token") - 1
+            assert events[types.index("language")]["language"] == "Hindi"
+
+    @pytest.mark.parametrize(
+        "plan",
+        [
+            TurnPlan(action="decline", search_query="", language="Hindi"),  # an English reply
+            TurnPlan(action="answer", search_query="", language=""),  # an unusable plan
+        ],
+    )
+    async def test_is_left_out_when_it_is_not_known(
+        self, client: httpx.AsyncClient, session: str, upload: Upload, ai: FakeAI, plan: TurnPlan
+    ) -> None:
+        await upload("rocks.txt", b"Volcanoes erupt molten rock")
+        ai.model.plan = plan
+        events = await ask(client, session, "Volcanoes erupt")
+        assert "language" not in [event["type"] for event in events]
+
+
 class TestSearch:
     @pytest.mark.parametrize(
         ("question", "found"),

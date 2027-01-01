@@ -67,6 +67,11 @@ class SourcesEvent(BaseModel):
     sources: list[Source]
 
 
+class LanguageEvent(BaseModel):
+    type: Literal["language"] = "language"
+    language: str = Field(description="In English, such as Hindi")
+
+
 class TokenEvent(BaseModel):
     type: Literal["token"] = "token"
     text: str
@@ -82,4 +87,4 @@ class ErrorEvent(BaseModel):
     message: str
 
 
-ChatEvent = StartedEvent | SourcesEvent | TokenEvent | DoneEvent | ErrorEvent
+ChatEvent = StartedEvent | SourcesEvent | LanguageEvent | TokenEvent | DoneEvent | ErrorEvent

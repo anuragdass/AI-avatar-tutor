@@ -102,7 +102,8 @@ async def send_message(
 ) -> AsyncIterable[ServerSentEvent]:
     """Save the message and stream the tutor's reply. Disconnect to interrupt it.
 
-    Events: `started`, `sources` (at most once), `token` (many), then `done` or `error`.
+    Events: `started`, `sources` and `language` (at most once each), `token` (many), then `done` or
+    `error`. Without `language`, the reply is usually in English.
     On `error`, stop speaking. The code `reply_withdrawn` means the reply turned out to be harmful.
     """
     async with aclosing(services.chat.stream(turn)) as events:

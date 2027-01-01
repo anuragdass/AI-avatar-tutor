@@ -32,6 +32,7 @@ from app.schemas.chat import (
     ChatEvent,
     DoneEvent,
     ErrorEvent,
+    LanguageEvent,
     MessageCreate,
     Source,
     SourcesEvent,
@@ -253,6 +254,8 @@ class ChatService:
                 async with aclosing(answer):
                     async for event in answer:
                         yield event
+                        if isinstance(event, SourcesEvent) and plan.language:
+                            yield LanguageEvent(language=plan.language)
             else:
                 async with aclosing(self._respond(context, plan)) as response:
                     async for event in response:
@@ -310,6 +313,8 @@ class ChatService:
             case _:
                 yield TokenEvent(text=prompts.OFF_TOPIC_REPLY)
                 return
+        if context.language:
+            yield LanguageEvent(language=context.language)
         async with aclosing(self._speak(context, task, material)) as speech:
             async for event in speech:
                 yield event
