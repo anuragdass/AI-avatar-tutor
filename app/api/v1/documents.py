@@ -1,12 +1,17 @@
+from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, UploadFile, status
+from fastapi import APIRouter, Query, UploadFile, status
+from fastapi.responses import FileResponse
 
 from app.api.v1.spaces import OwnedSpace
 from app.dependencies import CurrentUser, ServicesDep
-from app.schemas.documents import DocumentRead
+from app.rag.files import VIEWABLE_TYPES, file_extension
+from app.schemas.documents import DocumentRead, PassageRead
 
 router = APIRouter(tags=["documents"])
+
+Position = Annotated[int, Query(ge=0, lt=2**31)]
 
 
 @router.post("/spaces/{space_id}/documents", status_code=status.HTTP_202_ACCEPTED)
@@ -29,6 +34,32 @@ async def list_documents(space: OwnedSpace, services: ServicesDep) -> list[Docum
 @router.get("/documents/{document_id}")
 async def get_document(document_id: UUID, user: CurrentUser, services: ServicesDep) -> DocumentRead:
     return DocumentRead.model_validate(await services.documents.get(user.id, document_id))
+
+
+@router.get("/documents/{document_id}/passages")
+async def list_passages(
+    document_id: UUID,
+    position: Annotated[list[Position], Query(min_length=1, max_length=50)],
+    user: CurrentUser,
+    services: ServicesDep,
+) -> list[PassageRead]:
+    """The text behind a source. Pass its `passages` as `position`."""
+    found = await services.documents.list_passages(user.id, document_id, position)
+    return [PassageRead.model_validate(passage) for passage in found]
+
+
+@router.get("/documents/{document_id}/file", response_class=FileResponse)
+async def get_file(document_id: UUID, user: CurrentUser, services: ServicesDep) -> FileResponse:
+    """The original file. Browsers can show PDFs, text and recordings, and download the rest."""
+    record, path = await services.documents.get_file(user.id, document_id)
+    media_type = VIEWABLE_TYPES.get(file_extension(record.stored_name))
+    return FileResponse(
+        path,
+        media_type=media_type or "application/octet-stream",
+        filename=record.filename,
+        content_disposition_type="inline" if media_type else "attachment",
+        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-cache"},
+    )
 
 
 @router.delete("/documents/{document_id}", status_code=status.HTTP_204_NO_CONTENT)

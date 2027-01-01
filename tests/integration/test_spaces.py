@@ -137,6 +137,7 @@ async def test_nobody_else_can_reach_them(
                 response = await stranger.request(
                     method,
                     path.format(**values),
+                    params={"position": 0},  # needed by one of them
                     json=bodies.get((method, path.removeprefix("/api/v1"))),
                     files={"file": ("a.txt", b"text")} if is_upload else None,
                 )

@@ -287,7 +287,12 @@ class TestMemory:
         assert contents(newest)[0] == "Second"
         older = await history(client, session, before=newest[0]["position"])
         assert contents(older) == ["Volcanoes erupt?", "Hello there learner"]
-        source = {"document_id": document["id"], "filename": "rocks.txt", "location": None}
+        source = {
+            "document_id": document["id"],
+            "filename": "rocks.txt",
+            "location": None,
+            "passages": [0],
+        }
         assert older[1]["sources"] == [source]
 
     async def test_only_what_was_heard_is_remembered(

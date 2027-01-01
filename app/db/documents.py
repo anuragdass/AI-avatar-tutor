@@ -6,7 +6,7 @@ from uuid import UUID
 from sqlalchemy import ColumnElement, and_, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.db.models import DocumentRecord, DocumentStatus, Space, User, utc_now
+from app.db.models import DocumentChunk, DocumentRecord, DocumentStatus, Space, User, utc_now
 
 
 class DocumentRepository:
@@ -45,6 +45,15 @@ class DocumentRepository:
         async with self._sessions() as session:
             query = select(DocumentRecord).where(DocumentRecord.space_id == space_id)
             return (await session.scalars(query.order_by(DocumentRecord.created_at))).all()
+
+    async def list_passages(
+        self, document_id: UUID, positions: Sequence[int]
+    ) -> Sequence[DocumentChunk]:
+        async with self._sessions() as session:
+            query = select(DocumentChunk).where(
+                DocumentChunk.document_id == document_id, DocumentChunk.position.in_(positions)
+            )
+            return (await session.scalars(query.order_by(DocumentChunk.position))).all()
 
     async def list_stored_names(self) -> set[str]:
         """Every file that a document still needs."""

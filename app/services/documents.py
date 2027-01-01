@@ -15,7 +15,7 @@ from app.core.errors import (
     UnsupportedFileError,
 )
 from app.db.documents import DocumentRepository
-from app.db.models import DocumentRecord, Space
+from app.db.models import DocumentChunk, DocumentRecord, Space
 from app.guardrails.text import clean
 from app.jobs.queue import JobQueue
 from app.rag.files import EXTENSION_KINDS, file_extension
@@ -91,6 +91,19 @@ class DocumentService:
         if record is None:
             raise DocumentNotFoundError("The document does not exist.")
         return record
+
+    async def list_passages(
+        self, user_id: UUID, document_id: UUID, positions: Sequence[int]
+    ) -> Sequence[DocumentChunk]:
+        await self.get(user_id, document_id)
+        return await self._repository.list_passages(document_id, positions)
+
+    async def get_file(self, user_id: UUID, document_id: UUID) -> tuple[DocumentRecord, Path]:
+        record = await self.get(user_id, document_id)
+        path = self._uploads_dir / record.stored_name
+        if not await asyncio.to_thread(path.is_file):
+            raise DocumentNotFoundError("The file does not exist any more.")
+        return record, path
 
     async def delete(self, user_id: UUID, document_id: UUID) -> None:
         record = await self.get(user_id, document_id)

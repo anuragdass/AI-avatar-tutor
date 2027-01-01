@@ -379,7 +379,7 @@ def _to_sources(found: list[Match]) -> list[Source]:
         if similarity < closest * _SOURCE_RATIO and not has_all_keywords:
             continue
         document_id, location = chunk.metadata["document_id"], chunk.metadata.get("location")
-        sources.setdefault(
+        source = sources.setdefault(
             (document_id, location),
             Source(
                 document_id=document_id,
@@ -388,4 +388,5 @@ def _to_sources(found: list[Match]) -> list[Source]:
                 excerpt=chunk.page_content[:_EXCERPT_CHARS],
             ),
         )
+        source.passages.append(chunk.metadata["position"])
     return list(sources.values())

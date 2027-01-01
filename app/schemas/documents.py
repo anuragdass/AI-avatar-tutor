@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.db.models import DocumentKind, DocumentStatus
 
@@ -20,3 +20,13 @@ class DocumentRead(BaseModel):
     chunk_count: int
     created_at: datetime
     updated_at: datetime
+
+
+class PassageRead(BaseModel):
+    """A piece of a document, as the tutor reads it."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    position: int
+    location: str | None
+    text: str = Field(validation_alias="content")

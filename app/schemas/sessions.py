@@ -29,6 +29,9 @@ class SourceRead(BaseModel):
     document_id: UUID = Field(description="The document may have been deleted since")
     filename: str
     location: str | None = Field(description="For example 'page 4', 'slide 2' or '12:30'")
+    passages: list[int] = Field(
+        default=[], description="Positions of the text that was used. Read it from the document"
+    )
 
 
 class MessageRead(BaseModel):
