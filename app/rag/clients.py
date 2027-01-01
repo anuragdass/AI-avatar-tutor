@@ -14,6 +14,7 @@ from app.core.config import EMBEDDING_DIMENSIONS, TINYASR, LLMProviderName, Sett
 from app.guardrails.moderation import Moderator, create_moderator
 from app.llm.base import LLMProvider
 from app.llm.registry import create_llm_providers
+from app.rag.kokoro import KokoroVoice
 from app.rag.tinyasr import TinyASR
 
 logger = logging.getLogger(__name__)
@@ -26,12 +27,17 @@ class Transcriber(Protocol):
     async def __call__(self, audio_mp3: bytes) -> str: ...
 
 
+class Voice(Protocol):
+    async def __call__(self, text: str, language: str) -> bytes: ...
+
+
 @dataclass(frozen=True)
 class AIClients:
     llm_providers: Sequence[LLMProvider]
     embeddings: Embeddings
     transcribe: Transcriber
     moderate: Moderator
+    speak: Voice
 
 
 def create_ai_clients(settings: Settings) -> AIClients:
@@ -40,6 +46,7 @@ def create_ai_clients(settings: Settings) -> AIClients:
         embeddings=_create_embeddings(settings),
         transcribe=_create_transcriber(settings),
         moderate=_create_moderator(settings),
+        speak=KokoroVoice(settings.kokoro_dir),
     )
 
 

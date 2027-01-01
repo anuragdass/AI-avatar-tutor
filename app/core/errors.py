@@ -139,6 +139,11 @@ class ProviderNotConfiguredError(AppError):
     code = "provider_not_configured"
 
 
+class NoVoiceError(AppError):
+    status_code = 422
+    code = "no_voice"
+
+
 class QueueUnavailableError(AppError):
     status_code = 503
     code = "queue_unavailable"

@@ -77,6 +77,8 @@ class Settings(BaseSettings):
     # see app/rag/tinyasr.py.
     transcription_model: str = "openai:gpt-transcribe"
     tinyasr_dir: Path = Path("/opt/tinyasr")
+    # The tutor's voice, which runs on this computer. See app/rag/kokoro.py.
+    kokoro_dir: Path = Path("/opt/kokoro")
 
     # Who hears and speaks when the user does not choose. See app/providers/registry.py.
     default_audio_provider: Literal["openai", "elevenlabs"] = "openai"
@@ -113,6 +115,7 @@ class Settings(BaseSettings):
     uploads_per_hour: int = Field(default=30, gt=0)
     tutor_connections_per_hour: int = Field(default=30, gt=0)
     transcriptions_per_hour: int = Field(default=600, gt=0)
+    spoken_sentences_per_hour: int = Field(default=3000, gt=0)
 
     max_upload_mb: int = Field(default=500, gt=0)
     max_storage_mb_per_user: int = Field(default=5_000, gt=0)

@@ -10,6 +10,7 @@ dependencies = [
     "email-validator>=2.4.0",
     "fastapi[standard]>=0.170.8",
     "httpx>=0.29.0",
+    "kokoro-onnx==0.7.0",
     "langchain>=1.7.1",
     "langchain-anthropic>=1.9.3",
     "langchain-google-genai>=4.6.1",
@@ -70,5 +71,5 @@ plugins = ["pydantic.mypy"]
 files = ["app", "tests"]
 
 [[tool.mypy.overrides]]
-module = ["docx.*", "pptx.*"]
+module = ["docx.*", "pptx.*", "kokoro_onnx.*", "onnxruntime.*"]
 ignore_missing_imports = true

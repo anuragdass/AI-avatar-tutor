@@ -33,11 +33,11 @@ from app.rag.vector_store import ChunkStore
 from app.services.chat import ChatService
 from app.services.connections import ConnectionService
 from app.services.documents import DocumentService
-from app.services.hearing import HearingService
 from app.services.ingestion import IngestionService
 from app.services.memory import MemoryReader, MemorySummarizer
 from app.services.sessions import StudySessionService
 from app.services.spaces import SpaceService
+from app.services.speech import SpeechService
 
 
 @dataclass(frozen=True)
@@ -78,7 +78,7 @@ class Services:
     sessions: StudySessionService
     chat: ChatService
     connections: ConnectionService
-    hearing: HearingService
+    speech: SpeechService
     limits: UsageLimits
     database: async_sessionmaker[AsyncSession]
 
@@ -136,7 +136,7 @@ async def run_services(settings: Settings, external: External) -> AsyncGenerator
                     TutorMode.VIDEO: settings.default_video_provider,
                 },
             ),
-            hearing=HearingService(ai.transcribe),
+            speech=SpeechService(ai.transcribe, ai.speak),
             limits=UsageLimits(settings),
             database=database,
         )

@@ -18,6 +18,14 @@ RUN mkdir -p /tinyasr/models \
         git show "FETCH_HEAD:models/$file.gz" | gunzip > "/tinyasr/models/$file" || exit 1; \
     done
 
+# The tutor's voice: https://huggingface.co/hexgrad/Kokoro-82M (Apache-2.0)
+FROM scratch AS kokoro
+ARG KOKORO=https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0
+ADD --chmod=644 --checksum=sha256:6e742170d309016e5891a994e1ce1559c702a2ccd0075e67ef7157974f6406cb \
+    $KOKORO/kokoro-v1.0.int8.onnx /kokoro/kokoro.onnx
+ADD --chmod=644 --checksum=sha256:bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d \
+    $KOKORO/voices-v1.0.bin /kokoro/voices.bin
+
 FROM python:3.13-slim-trixie AS base
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg \
@@ -25,6 +33,7 @@ RUN apt-get update \
     && useradd --create-home --uid 1000 app \
     && mkdir /data && chown app:app /data
 COPY --from=tinyasr /tinyasr /opt/tinyasr
+COPY --from=kokoro /kokoro /opt/kokoro
 COPY --from=ghcr.io/astral-sh/uv:0.13.9 /uv /bin/uv
 ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
     UV_PYTHON_DOWNLOADS=never \

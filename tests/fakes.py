@@ -121,6 +121,7 @@ class FakeAI:
         ]
         self.transcript = "Glaciers carve valleys slowly"
         self.transcribed: list[bytes] = []
+        self.spoken: list[tuple[str, str]] = []  # language and text
         self.concerns: dict[str, Concern] = {}  # by a word in the text
 
     def clients(self) -> AIClients:
@@ -131,7 +132,11 @@ class FakeAI:
         async def moderate(text: str) -> Concern | None:
             return next((found for word, found in self.concerns.items() if word in text), None)
 
-        return AIClients(self.llms, WordEmbeddings(), transcribe, moderate)
+        async def speak(text: str, language: str) -> bytes:
+            self.spoken.append((language, text))
+            return b"RIFF"
+
+        return AIClients(self.llms, WordEmbeddings(), transcribe, moderate, speak)
 
 
 class FakeCache:

@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from app.core.config import TutorMode
 
@@ -21,6 +21,13 @@ class TutorModeRead(BaseModel):
 class TutorConnectionCreate(BaseModel):
     mode: TutorMode
     provider: str | None = Field(default=None, description="Defaults to the mode's default")
+
+
+class SpeechCreate(BaseModel):
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+    language: str | None = Field(
+        default=None, max_length=60, description="From the `language` event of the reply"
+    )
 
 
 class TranscriptionRead(BaseModel):

@@ -2,6 +2,7 @@ from fastapi import APIRouter, Response, UploadFile, status
 
 from app.dependencies import CurrentUser, ServicesDep
 from app.schemas.connections import (
+    SpeechCreate,
     TranscriptionRead,
     TutorConnection,
     TutorConnectionCreate,
@@ -37,4 +38,19 @@ async def transcribe(
     """
     services.limits.count_transcription(user.id)
     response.headers["Cache-Control"] = "no-store"
-    return TranscriptionRead(text=await services.hearing.transcribe(await file.read()))
+    return TranscriptionRead(text=await services.speech.transcribe(await file.read()))
+
+
+@router.post(
+    "/speech",
+    response_class=Response,
+    responses={200: {"content": {"audio/wav": {}}, "description": "The recording"}},
+)
+async def speak(request: SpeechCreate, user: CurrentUser, services: ServicesDep) -> Response:
+    """Read one sentence of a reply aloud, so that the voice can start before the reply is complete.
+
+    Play it in the page itself. Browsers then remove it from what the microphone hears.
+    """
+    services.limits.count_sentence(user.id)
+    audio = await services.speech.speak(request.text, request.language)
+    return Response(audio, media_type="audio/wav", headers={"Cache-Control": "no-store"})
