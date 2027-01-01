@@ -1,26 +1,170 @@
 # AI Avatar Tutor: backend
 
-Upload documents, audio or video, then talk with a tutor that teaches only from those files. The
-user chooses a voice-only or a video tutor. The frontend lives in a separate repository.
+[![CI](https://github.com/anuragdass/AI-avatar-tutor/actions/workflows/ci.yml/badge.svg)](https://github.com/anuragdass/AI-avatar-tutor/actions/workflows/ci.yml)
+![Python 3.13](https://img.shields.io/badge/Python-3.13-3776AB)
+![FastAPI](https://img.shields.io/badge/FastAPI-async-009688)
+![LangChain](https://img.shields.io/badge/LangChain-RAG-1C3C3C)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-pgvector%20%2B%20BM25-4169E1)
 
-- **Spaces** hold what a user studies: documents, and any number of **sessions**. A session is one
-  saved conversation. Reopen it and the tutor remembers it. Start a new one and it begins fresh.
-- **Hybrid search** finds passages by meaning (pgvector) and by keywords (BM25), and combines both
-  with reciprocal rank fusion. Answers name their sources.
-- **Speech recognition in 30 MB:** [TinyASR](https://github.com/dkaraush/tinyasr) can turn recorded
-  lectures into text inside the worker, with no API key and without sending the audio anywhere.
-- **Cloud or local models:** OpenAI, Anthropic and Google, or [Ollama](https://ollama.com) on your
-  own computer.
+A retrieval-augmented tutor. Upload documents, lectures or videos, then talk or write with a tutor that
+teaches only from those files and shows the passage behind each answer.
+
+It can use OpenAI, Anthropic and Google, or run completely on your own computer, including speech
+recognition and the tutor's voice, without any API key.
+
+[![A session with cited pages](https://raw.githubusercontent.com/anuragdass/AI-avatar-tutor-frontend/main/docs/images/chat.png)](https://github.com/anuragdass/AI-avatar-tutor-frontend)
+
+The web app has [its own repository](https://github.com/anuragdass/AI-avatar-tutor-frontend), with more
+screenshots.
+
+**Contents:** [Highlights](#highlights) · [Architecture](#architecture) · [How RAG works](#how-rag-works) ·
+[Providers](#providers) · [Run](#run) · [Safety](#safety-and-privacy) · [Develop](#develop)
+
+## Highlights
+
+- **Hybrid search:** meaning (pgvector) and keywords (BM25) in one SQL query, combined with reciprocal rank
+  fusion. Exact terms are found as well as paraphrases.
+- **Answers that can be checked:** each source leads to the exact passages and to the page, slide or second
+  they come from. When nothing fits, the tutor says so.
+- **Any provider:** chat models, embeddings, speech and video avatars sit behind small interfaces. Users can
+  change the chat model in the middle of a conversation.
+- **Real conversations:** replies stream, and an interruption stops the model. The tutor then remembers only
+  the words that the user heard.
+- **Documents, audio and video:** PDF, Word, PowerPoint, text, recordings, and what is shown on screen in a
+  video.
+- **Work that survives crashes:** slow jobs run in Celery, and files whose worker died are queued again.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    web["Web app<br/>React"] -- "REST and<br/>streamed events" --> api["API<br/>FastAPI"]
+    api --> pg[("PostgreSQL<br/>accounts, sessions,<br/>pgvector, BM25")]
+    api --> redis[("Redis<br/>queue, locks,<br/>model list")]
+    api --> speech["Speech in the container<br/>TinyASR, Kokoro"]
+    api --> models["Chat and embedding models<br/>OpenAI, Anthropic,<br/>Google, Ollama"]
+    redis --> docs["Document worker<br/>Celery"]
+    redis --> quick["Quick worker<br/>Celery"]
+    beat["Scheduler"] --> redis
+    docs --> pg
+    docs --> models
+    quick --> pg
+    quick --> models
+```
+
+| Container | What it does |
+| --- | --- |
+| `api` | Accounts, spaces, sessions, search and streamed replies. Migrates the database when it starts |
+| `document-worker` | Makes uploads searchable. `DOCUMENT_WORKERS` sets how many run at once |
+| `quick-worker` | Emails, summaries of long sessions and the scheduled jobs, so they never wait behind a long video |
+| `scheduler` | Starts the scheduled jobs: requeue lost files, refresh the model list, delete expired sign-ins and unused files |
+| `postgres`, `redis` | One database for records and search. Redis for the queue, locks and the model list |
+
+The code is in layers: `app/api` (HTTP) calls `app/services` (rules), which use `app/db` (queries),
+`app/rag` (reading and search) and `app/llm` and `app/providers` (external AI).
+
+A **space** holds the files for one subject and any number of **sessions**. A session is one saved
+conversation: reopen it and the tutor remembers it, or start a new one for a fresh beginning.
+
+## How RAG works
+
+### From a file to searchable text
+
+```mermaid
+flowchart LR
+    up["Upload"] --> kind{"Kind"}
+    kind -- "PDF, Word, slides, text" --> text["Extract text<br/>with its page or slide"]
+    kind -- "Audio, video" --> cut["Cut at pauses,<br/>write down the speech"]
+    kind -- "Video" --> frames["Describe what<br/>is on screen"]
+    text --> clean["Remove card numbers,<br/>SSNs and secret keys"]
+    cut --> clean
+    frames --> clean
+    clean --> chunk["Split into passages<br/>1,000 characters, 150 overlap"]
+    chunk --> embed["Embed"]
+    chunk --> sum["Summarize"]
+    embed --> save[("Save all at once:<br/>the file is ready")]
+    sum --> save
+```
+
+### From a question to an answer
+
+```mermaid
+flowchart LR
+    q["Question"] --> route["Router model<br/>action, search query, language"]
+    q --> check["Harm check"]
+    route --> meaning["By meaning<br/>pgvector, best 50"]
+    route --> words["By keywords<br/>BM25, best 50"]
+    meaning --> rrf["Reciprocal<br/>rank fusion"]
+    words --> rrf
+    rrf --> enough{"Good enough?"}
+    enough -- "no" --> no["Say that the files<br/>do not cover it"]
+    enough -- "yes, best 6" --> llm["Chosen chat model"]
+    llm --> out["Streamed answer<br/>and its sources"]
+    check -- "safe" --> out
+```
+
+The choices behind it:
+
+- **A router before the search.** A fast model decides whether a message needs the files, asks about the
+  conversation or is off topic. It also turns "explain the second one" into a complete search query.
+- **Ranks, not scores.** A cosine similarity and a BM25 score cannot be compared. Reciprocal rank fusion
+  combines only the two orders.
+- **Exact vector search.** A search covers one space, so comparing every passage in it is fast and never
+  misses a match, as an approximate index can.
+- **A head start.** With cloud models the answer is drafted while the router and the harm check still run.
+  Nothing is sent before both have finished.
+- **Memory with a limit.** The newest messages stay word for word. Older ones are folded into a summary by a
+  worker, so no reply waits for it.
+- **Changing the embedding model is safe.** Vectors from different models cannot be compared, so a scheduled
+  job processes the files again.
+
+Known limits and the next steps are in [docs/rag-improvements.md](docs/rag-improvements.md).
+
+## Providers
+
+Each kind of AI service has an interface, and settings in `.env` choose what is used. Adding a provider means
+writing one class and listing it in a registry.
+
+| For | Cloud | On your computer | Set with |
+| --- | --- | --- | --- |
+| Chat model | OpenAI, Anthropic, Google | Ollama | Users choose. `DEFAULT_CHAT_MODEL` |
+| Router, reading files | OpenAI, Anthropic, Google | Ollama | `ROUTER_MODEL`, `INGESTION_MODEL` |
+| Embeddings | OpenAI | Ollama | `EMBEDDING_MODEL` |
+| Speech to text | OpenAI | TinyASR, Ollama | `TRANSCRIPTION_MODEL` |
+| The tutor's voice | OpenAI Realtime, ElevenLabs | Kokoro, always included | `DEFAULT_AUDIO_PROVIDER` for the cloud |
+| Video avatar | Anam, LiveAvatar | | `DEFAULT_VIDEO_PROVIDER` |
+
+They can be mixed, for example Claude for the answers, a local model for the search and TinyASR for
+lectures:
+
+```sh
+DEFAULT_CHAT_MODEL=anthropic:claude-sonnet-5-6
+EMBEDDING_MODEL=ollama:qwen3-embedding:4b
+TRANSCRIPTION_MODEL=tinyasr
+```
+
+- Only providers with a key are offered. Keys stay on the server: for live voice and video, the browser gets
+  short-lived tokens.
+- The model list comes from each provider and refreshes every hour. It leaves out models that cannot see images
+  or return structured JSON, which the tutor needs, and models being retired.
+- To add a chat provider, see `LLMProvider` in `app/llm/base.py`. For voice or video, see `SessionProvider` in
+  `app/providers/base.py`.
+
+**Status:** the local setup is tested from end to end with real models. The cloud voice and video providers are
+tested against stand-ins for their APIs, and the web app does not connect to them yet. It uses the built-in
+voice.
 
 ## Run
 
+With an OpenAI key:
+
 ```sh
-cp .env.example .env          # add your OpenAI key
+cp .env.example .env          # add your key
 docker compose up --build     # API docs: http://localhost:8000/docs
 ```
 
-This starts the API, two Celery workers, the scheduler, Redis and PostgreSQL. Set `API_PORT` if port 8000
-is taken. The interactive API docs are available only with `DEBUG=true`.
+Set `API_PORT` if port 8000 is taken. Then start the
+[web app](https://github.com/anuragdass/AI-avatar-tutor-frontend).
 
 ### Without any API key
 
@@ -83,26 +227,16 @@ In production, put a reverse proxy with HTTPS in front of the container and fill
 section of `.env`. The web app and the API must share a parent domain, for example
 `app.example.com` and `api.example.com`, or browsers will not send the session cookie.
 
-## Background jobs
+## Safety and privacy
 
-Slow work runs in Celery (`app/jobs`), never in the API:
-
-| Container | Jobs |
-|---|---|
-| `document-worker` | Makes uploads searchable. `DOCUMENT_WORKERS` sets how many run at once |
-| `quick-worker` | Emails, summaries of long sessions, and the scheduled jobs |
-| `scheduler` | Starts the scheduled jobs: requeue lost files, refresh the model list, delete expired sign-ins and unused files |
-
-## Guardrails
-
-- A small model routes each message first. Off-topic requests get a fixed reply.
+- Passwords are hashed with Argon2id, sessions are HttpOnly cookies, and each request is checked against the owner of the
+  data. A test tries every route with an ID as another user.
 - Card numbers, US social security numbers and secret keys are removed from file text and messages, and
   emails and phone numbers from messages, before a chat model or the search sees them.
-- Text from files is marked as content and never placed in the system prompt.
+- Text from files is marked as content and never placed in the system prompt, against prompt injection.
 - OpenAI's moderation model checks each message and reply. If it is down, lessons continue.
-- Each user has limits on messages, uploads, storage and voice connections. See `app/core/config.py`.
-
-Planned search improvements are in [docs/rag-improvements.md](docs/rag-improvements.md).
+- Deleting a file also deletes its passages. Saved answers keep only its name and the places they used.
+- Each user has limits on messages, uploads, storage and voice. See `app/core/config.py`.
 
 ## Develop
 
@@ -115,62 +249,7 @@ docker compose run --rm test \
   sh -c "alembic upgrade head && alembic revision --autogenerate -m 'describe the change'"
 ```
 
-Tests use fake AI services and their own database, so they cost nothing. Never edit a migration by
-hand. Rebuild the `test` image after changing dependencies.
+More than 360 tests run against a real PostgreSQL and Redis, with stand-ins for the AI services, so they cost
+nothing. Never edit a migration by hand. Rebuild the `test` image after changing dependencies.
 
-## Providers
-
-Users choose a chat model, and a voice or video provider. Only providers with a key in `.env` are
-available. Voices, avatars and defaults are settings in `app/core/config.py`.
-
-| For | Providers | To add one |
-| --- | --- | --- |
-| Chat model | OpenAI, Anthropic, Google, Ollama | `LLMProvider` in `app/llm/base.py`, list it in `registry.py` |
-| Voice | OpenAI, ElevenLabs | `SessionProvider` in `app/providers/base.py`, list it in `registry.py` |
-| Video | Anam, LiveAvatar | the same |
-
-The model list comes from each provider and refreshes every hour. It leaves out models that cannot
-see images or return structured JSON, which the tutor needs, and models being retired. For OpenAI
-and Google, a brand-new model appears once the installed LangChain package knows it.
-
-## Using it from the frontend
-
-Send every request with `credentials: "include"`. Signing in sets an HttpOnly cookie, so there is no
-token to store. The web app needs these pages, which emails link to:
-
-- `/verify-email#token=...` calls `POST /api/v1/auth/verify-email`.
-- `/reset-password#token=...` calls `POST /api/v1/auth/reset-password`.
-- `/forgot-password` calls `POST /api/v1/auth/forgot-password`.
-
-Then, for a conversation:
-
-1. `GET /api/v1/models` lists the chat models, and `GET /api/v1/tutor/modes` lists the providers for
-   `audio` and `video`. Use them for the dropdowns and the toggle. A mode whose `default` is null is
-   not available.
-2. Create a space with `POST /api/v1/spaces`, upload files to `/api/v1/spaces/{id}/documents`, and
-   start a session with `POST /api/v1/spaces/{id}/sessions`. To continue an older session, load its
-   history from `GET /api/v1/sessions/{id}/messages`.
-3. For voice without a provider, detect speech in the browser and send each recording as WAV to
-   `POST /api/v1/tutor/transcriptions`. Send the `text` as a message (step 4). Get each sentence of
-   the reply as WAV from `POST /api/v1/tutor/speech`, and play it in the page, so that the browser can
-   remove it from what the microphone hears. Transcriptions use `TRANSCRIPTION_MODEL`. Or use a provider:
-   `POST /api/v1/tutor/connections` with `{"mode": "audio", "provider": "elevenlabs"}` returns a
-   `connection` with short-lived tokens. The browser uses them to connect to that provider directly.
-4. When the user speaks or types, `POST /api/v1/sessions/{id}/messages` with `content`, the chosen
-   `model` and a new `id` (a UUID). Send only the new message: the server keeps the history. To
-   retry, send the same `id` again. In a new session, leave out `content` to have the tutor open it.
-5. The reply is a stream of server-sent events: `started` with the ID of the tutor's message, `sources`,
-   `language` (such as `Hindi`, to choose a voice), `token`, then `done` or `error`. On `error`, stop speaking. Speak the text through the connection.
-   With OpenAI, send `response.create` with the text as the only `input` message, so that it reads the
-   text and nothing else. This is a POST, so read it with `fetch`, not `EventSource`.
-6. When the user interrupts, abort the request, which stops the model, and stop the speech. Then
-   `PATCH /api/v1/sessions/{id}/messages/{message_id}` with `heard_chars`, the number of characters
-   that were spoken. The tutor remembers only those.
-7. To switch mode or provider, close the connection and create another. The session goes on.
-
-Give each provider one small adapter with the same interface (connect, on user message, speak,
-stop), chosen by `connection.provider`. Then changing provider does not affect the rest of the app.
-
-Provider keys stay on the server.
-
-Errors look like `{"error": {"code", "message"}}`, except 413 (file too large), which is plain text.
+To build another client, see the [API guide](docs/api-guide.md).
