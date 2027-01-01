@@ -1,7 +1,7 @@
 import uuid
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pgvector.sqlalchemy import VECTOR
 from sqlalchemy import (
@@ -14,9 +14,11 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    func,
+    select,
 )
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, column_property, mapped_column
 
 from app.core.config import EMBEDDING_DIMENSIONS
 
@@ -95,6 +97,8 @@ class Space(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey(User.id, ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(120))
     created_at: Mapped[datetime] = mapped_column(default=utc_now)
+    if TYPE_CHECKING:
+        last_active_at: Mapped[datetime]  # set below, because it needs the sessions
 
 
 class DocumentRecord(Base):
@@ -166,6 +170,18 @@ class StudySession(Base):
     summarized_through: Mapped[int] = mapped_column(BigInteger, default=0)
     created_at: Mapped[datetime] = mapped_column(default=utc_now)
     last_active_at: Mapped[datetime] = mapped_column(default=utc_now)
+
+
+# Not stored: when somebody last used a session in the space, or created the space.
+Space.last_active_at = column_property(
+    func.coalesce(
+        select(func.max(StudySession.last_active_at))
+        .where(StudySession.space_id == Space.id)
+        .correlate_except(StudySession)
+        .scalar_subquery(),
+        Space.created_at,
+    )
+)
 
 
 class MessageRole(StrEnum):

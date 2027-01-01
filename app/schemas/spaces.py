@@ -16,3 +16,4 @@ class SpaceRead(BaseModel):
     id: UUID
     name: str
     created_at: datetime
+    last_active_at: datetime

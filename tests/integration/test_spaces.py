@@ -21,6 +21,23 @@ async def test_spaces_can_be_listed_and_renamed(client: httpx.AsyncClient) -> No
     assert [space["id"] for space in (await client.get(SPACES)).json()] == [second, first]
 
 
+async def test_the_space_used_last_comes_first(client: httpx.AsyncClient) -> None:
+    older, newer = await create_space(client, "Older"), await create_space(client, "Newer")
+    unused = (await client.get(SPACES)).json()
+    assert all(space["last_active_at"] == space["created_at"] for space in unused)
+
+    session = await create_session(client, older)
+    await create_session(client, older)
+    await ask(client, session, "Hi")
+    used, other = (await client.get(SPACES)).json()
+    assert (used["id"], other["id"]) == (older, newer)
+    assert (
+        used["last_active_at"]
+        == ((await client.get(f"{SESSIONS}/{session}")).json()["last_active_at"])
+    )
+    assert used == (await client.get(f"{SPACES}/{older}")).json()
+
+
 @pytest.mark.parametrize("name", ["", "   ", "\u0000", "x" * 121])
 async def test_bad_names_are_refused(client: httpx.AsyncClient, name: str) -> None:
     assert (await client.post(SPACES, json={"name": name})).status_code == 422

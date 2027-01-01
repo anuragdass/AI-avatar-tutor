@@ -13,7 +13,8 @@ class SpaceService:
         self._documents = documents
 
     async def create(self, user_id: UUID, name: str) -> Space:
-        return await self._repository.add(user_id, name)
+        space = await self._repository.add(user_id, name)
+        return await self.get(user_id, space.id)
 
     async def list_all(self, user_id: UUID) -> Sequence[Space]:
         return await self._repository.list_owned(user_id)

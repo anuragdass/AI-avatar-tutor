@@ -24,7 +24,7 @@ async def create_space(request: SpaceWrite, user: CurrentUser, services: Service
 
 @router.get("")
 async def list_spaces(user: CurrentUser, services: ServicesDep) -> list[SpaceRead]:
-    """Newest first."""
+    """The one used last comes first."""
     return [SpaceRead.model_validate(space) for space in await services.spaces.list_all(user.id)]
 
 

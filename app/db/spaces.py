@@ -29,7 +29,7 @@ class SpaceRepository:
     async def list_owned(self, user_id: UUID) -> Sequence[Space]:
         async with self._sessions() as session:
             query = select(Space).where(Space.user_id == user_id)
-            return (await session.scalars(query.order_by(Space.created_at.desc()))).all()
+            return (await session.scalars(query.order_by(Space.last_active_at.desc()))).all()
 
     async def rename(self, space_id: UUID, name: str) -> None:
         async with self._sessions.begin() as session:
