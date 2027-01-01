@@ -30,7 +30,9 @@ async def test_personal_data_never_reaches_a_model(
     ai.model.plan = ANSWER
     await ask(client, session, "I'm ada@example.com, call +44 20 7946 0958")
     await ask(client, session, "My card is 4111 1111 1111 1111. What do volcanoes erupt?")
-    seen = str([*ai.model.plan_inputs, *ai.model.reply_inputs])
+    # Only the text: the random IDs of messages can contain these digits by chance.
+    inputs = [*ai.model.plan_inputs, *ai.model.reply_inputs]
+    seen = "\n".join(message.text for messages in inputs for message in messages)
     assert "[REDACTED_CREDIT_CARD]" in seen
     assert not any(secret in seen for secret in ("4111", "ada@example.com", "7946"))
     history = (await client.get(f"/api/v1/sessions/{session}/messages")).text
